@@ -122,23 +122,18 @@ export function SitePreview({
 
   function openPreview() {
     if (!html) return;
-    if (multiline) {
-      notify("Open one page at a time", {
-        description:
-          "Download the ZIP to open the linked pages together. The preview tabs switch pages inside Northstar.",
-      });
-      return;
-    }
-    openHtmlInNewTab(html);
+    openHtmlInNewTab(available, { page: selected });
     notify("Opened preview in a new tab", {
-      description: "Allow popups if the tab did not appear.",
+      description: multiline
+        ? "Linked pages switch inside the tab; no page leaves Northstar."
+        : "Allow popups if the tab did not appear.",
     });
   }
 
   function openMapTab() {
     if (!html) return;
     const hash = /id=["']visit["']/.test(html) ? "#visit" : "";
-    openHtmlInNewTab(html, hash);
+    openHtmlInNewTab(available, { page: "index.html", hash });
     notify("Opened the build in a new tab", {
       description:
         "Google Maps renders in the new tab; the sandboxed preview blocks the map frame.",
@@ -336,7 +331,7 @@ export function SitePreview({
             <IconButton
               label={
                 multiline
-                  ? "Download the site to open linked pages"
+                  ? "Open the site in a new tab, linked pages included"
                   : "Open in a new tab"
               }
               onClick={openPreview}

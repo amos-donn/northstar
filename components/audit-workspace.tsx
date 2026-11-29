@@ -42,6 +42,7 @@ import {
   type LogEntry,
   type RunPhase,
   type SiteMeasurements,
+  type StepId,
   type StepStatus,
 } from "@/lib/types";
 import { cn, formatClock } from "@/lib/ui-utils";
@@ -130,6 +131,7 @@ function StatusPill({ status }: { status: AuditStatus }) {
     >
       <Icon
         className={cn("h-2.5 w-2.5", status === "running" && "animate-spin")}
+        style={status === "running" ? { animationDuration: "0.55s" } : undefined}
         aria-hidden
       />
       {meta.label}
@@ -208,8 +210,10 @@ function WorkspaceInner({ id }: { id: string }) {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [redoing, setRedoing] = useState(false);
 
   const runningRef = useRef(false);
+  const activeStepRef = useRef<StepId | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const resultRef = useRef(false);
   const autoRef = useRef(false);
@@ -223,7 +227,13 @@ function WorkspaceInner({ id }: { id: string }) {
       logId.current += 1;
       setLogs((previous) => [
         ...previous.slice(-199),
-        { id: logId.current, time: formatClock(), text, level },
+        {
+          id: logId.current,
+          time: formatClock(),
+          text,
+          level,
+          ...(activeStepRef.current ? { step: activeStepRef.current } : {}),
+        },
       ]);
     },
     [],
@@ -369,6 +379,7 @@ function WorkspaceInner({ id }: { id: string }) {
       setStopping(false);
       setStatus("running");
       setError(null);
+      activeStepRef.current = null;
       if (phase === "full") {
         setAudit(null);
         setMeasurements(null);
@@ -425,6 +436,9 @@ function WorkspaceInner({ id }: { id: string }) {
               setMeta({ provider: event.provider, model: event.model });
               break;
             case "step":
+              if (event.status === "active" || event.status === "error") {
+                activeStepRef.current = event.id;
+              }
               setSteps((previous) =>
                 previous.map((step) =>
                   step.id === event.id
@@ -591,6 +605,42 @@ function WorkspaceInner({ id }: { id: string }) {
           : "Run audit"
       : "Run Audit";
 
+  async function redoAudit() {
+    if (runningRef.current || status === "running" || redoing) return;
+    setRedoing(true);
+    try {
+      const response = await fetch(`/api/audits/${id}/redo`, {
+        method: "POST",
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        id?: string;
+        error?: string;
+      } | null;
+      if (!response.ok || !payload?.id) {
+        throw new Error(
+          payload?.error ??
+            `The audit could not be copied (HTTP ${response.status}).`,
+        );
+      }
+      notify("Fresh audit queued", {
+        description:
+          "Starting over with the same business, brief and owner photos.",
+        kind: "success",
+      });
+      router.push(`/audits/${payload.id}?autorun=1`);
+    } catch (caught) {
+      notify("Audit not copied", {
+        description:
+          caught instanceof Error
+            ? caught.message
+            : "The audit could not be copied.",
+        kind: "error",
+      });
+    } finally {
+      setRedoing(false);
+    }
+  }
+
   async function removeAudit() {
     setDeleting(true);
     try {
@@ -699,6 +749,21 @@ function WorkspaceInner({ id }: { id: string }) {
             >
               <Settings2 className="h-3.5 w-3.5" aria-hidden />
             </IconButton>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => void redoAudit()}
+              disabled={running || status === "running" || redoing}
+              aria-label="Redo audit"
+              title="Start a fresh audit with the same brief and photos"
+            >
+              {redoing ? (
+                <Loader2 className="h-3 w-3 animate-spin" aria-hidden />
+              ) : (
+                <RotateCcw className="h-3 w-3" aria-hidden />
+              )}
+              <span className="hidden sm:inline">Redo</span>
+            </Button>
             <Link
               href="/audits/new"
               className={buttonClass("primary", "md")}

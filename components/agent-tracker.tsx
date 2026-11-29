@@ -55,12 +55,17 @@ export function AgentTracker({
 }) {
   const [open, setOpen] = useState(false);
   const traceRef = useRef<HTMLDivElement>(null);
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const activeRef = useRef<HTMLLIElement>(null);
 
   const doneCount = steps.filter((step) => step.status === "done").length;
   const errorCount = steps.filter((step) => step.status === "error").length;
   const active = steps.find((step) => step.status === "active");
   const pct = Math.round((doneCount / Math.max(1, steps.length)) * 100);
   const latest = logs[logs.length - 1];
+  const activeLogs = active
+    ? logs.filter((entry) => entry.step === active.id).slice(-6)
+    : [];
   const status =
     halted || errorCount
       ? "error"
@@ -75,6 +80,20 @@ export function AgentTracker({
     const node = traceRef.current;
     if (node) node.scrollTop = node.scrollHeight;
   }, [logs, open]);
+
+  useEffect(() => {
+    const node = activeRef.current;
+    const scroller = scrollerRef.current;
+    if (!node || !scroller) return;
+    const nodeRect = node.getBoundingClientRect();
+    const scrollerRect = scroller.getBoundingClientRect();
+    const target =
+      scroller.scrollLeft +
+      nodeRect.left -
+      scrollerRect.left -
+      (scrollerRect.width - nodeRect.width) / 2;
+    scroller.scrollTo({ left: Math.max(0, target), behavior: "smooth" });
+  }, [active?.id]);
 
   const latestLine =
     latest?.text ??
@@ -114,8 +133,8 @@ export function AgentTracker({
         />
       </div>
 
-      <div className="thin-scroll overflow-x-auto">
-        <ol className="flex min-w-[620px]">
+      <div ref={scrollerRef} className="thin-scroll overflow-x-auto">
+        <ol className="flex min-w-[760px]">
           {definitions.map((definition, index) => {
             const step = steps.find((item) => item.id === definition.id);
             const state = step?.status ?? "pending";
@@ -124,17 +143,20 @@ export function AgentTracker({
             return (
               <li
                 key={definition.id}
+                ref={isActive ? activeRef : undefined}
                 aria-current={isActive ? "step" : undefined}
                 className={cn(
-                  "relative flex-1 border-l border-white/[0.06] px-4 py-3.5 first:border-l-0",
-                  isActive && "bg-[rgba(255,90,31,0.06)]",
+                  "relative min-w-0 flex-1 border-l border-white/[0.06] px-4 py-3.5 first:border-l-0",
+                  isActive && "flex-[2] bg-[rgba(255,90,31,0.06)]",
                 )}
               >
                 {isActive ? (
                   <span
-                    className="absolute inset-x-0 top-0 h-[2px] bg-ember"
+                    className="absolute inset-x-3 top-1.5 h-[3px] overflow-hidden rounded-full bg-white/[0.05]"
                     aria-hidden
-                  />
+                  >
+                    <span className="agent-progress absolute inset-y-0 left-0 w-[38%] rounded-full bg-ember" />
+                  </span>
                 ) : null}
 
                 <div className="flex items-center justify-between gap-2">
@@ -156,7 +178,10 @@ export function AgentTracker({
                     {state === "done" ? (
                       <Check className="h-2.5 w-2.5" strokeWidth={3} />
                     ) : isActive ? (
-                      <Loader2 className="h-2.5 w-2.5 animate-spin" />
+                      <Loader2
+                        className="h-2.5 w-2.5 animate-spin"
+                        style={{ animationDuration: "0.55s" }}
+                      />
                     ) : state === "error" ? (
                       <TriangleAlert className="h-2.5 w-2.5" />
                     ) : (
@@ -188,6 +213,43 @@ export function AgentTracker({
                     ? step?.detail || "working…"
                     : step?.detail || "—"}
                 </p>
+
+                {isActive ? (
+                  <div
+                    className="agent-feed mt-2 flex h-[62px] min-w-0 flex-col justify-end overflow-hidden"
+                    aria-label={`Latest events for ${definition.label}`}
+                  >
+                    {activeLogs.length ? (
+                      <div className="space-y-1">
+                        {activeLogs.map((entry) => (
+                          <p
+                            key={entry.id}
+                            className={cn(
+                              "truncate font-mono text-[9px] leading-[1.45]",
+                              entry.level === "error"
+                                ? "text-[#FCA5A5]"
+                                : entry.level === "warn"
+                                  ? "text-[#FCD34D]"
+                                  : entry.level === "ok"
+                                    ? "text-[#86EFAC]"
+                                    : "text-[#A1A1AA]",
+                            )}
+                            title={entry.text}
+                          >
+                            <span className="mr-1.5 text-[#3F3F46]">
+                              {entry.time}
+                            </span>
+                            <TraceText text={entry.text} />
+                          </p>
+                        ))}
+                      </div>
+                    ) : (
+                      <p className="font-mono text-[9px] text-[#52525B]">
+                        Waiting for the first event…
+                      </p>
+                    )}
+                  </div>
+                ) : null}
               </li>
             );
           })}

@@ -314,4 +314,6 @@ export interface LogEntry {
   time: string;
   text: string;
   level: LogLevel;
+  /** The run step that emitted this line, when it belongs to one. */
+  step?: StepId;
 }

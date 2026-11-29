@@ -336,6 +336,15 @@ body {
   }
 }
 
+@keyframes agent-progress {
+  0% {
+    transform: translateX(-105%);
+  }
+  100% {
+    transform: translateX(275%);
+  }
+}
+
 @keyframes pulse-dot {
   0%,
   100% {
@@ -368,6 +377,15 @@ body {
 
 .pulse-dot {
   animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+.agent-progress {
+  animation: agent-progress 2.8s ease-in-out infinite;
+}
+
+.agent-feed {
+  mask-image: linear-gradient(to bottom, transparent 0%, #000 28%);
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0%, #000 28%);
 }
 
 /* ── Focus ───────────────────────────────────────────────────────────────── */

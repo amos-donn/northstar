@@ -40,11 +40,7 @@ export function downloadText(
   window.setTimeout(() => URL.revokeObjectURL(url), 1_500);
 }
 
-/**
- * Open a build as a normal page on this origin. Blob URLs are cheap but Google
- * Maps refuses to paint inside them; the preview route gives the build a real
- * http(s) origin, so embedded maps and other framed content load.
- */
+/** Download every page as one ZIP, with generated pages at the root. */
 export function downloadSiteZip(
   slug: string,
   pages: SitePage[],
@@ -62,18 +58,59 @@ export function downloadSiteZip(
   window.setTimeout(() => URL.revokeObjectURL(url), 1_500);
 }
 
-export function openHtmlInNewTab(html: string, hash = ""): void {
-  if (!html) return;
+/**
+ * Open a build as a normal page on this origin. Blob URLs are cheap but Google
+ * Maps refuses to paint inside them; the preview route gives the build a real
+ * http(s) origin, so embedded maps and other framed content load.
+ *
+ * The whole page set travels with the form. Without it, a generated link to
+ * menu.html would resolve to /menu.html on Northstar and 404. The preview route
+ * swaps between the supplied pages in place instead.
+ */
+export function openHtmlInNewTab(
+  pages: SitePage[] | string,
+  {
+    page,
+    hash = "",
+  }: { page?: string; hash?: string } = {},
+): void {
+  const supplied =
+    typeof pages === "string"
+      ? [{ filename: "index.html", label: "Home", html: pages }]
+      : pages;
+  const unique = supplied.filter(
+    (item, index) =>
+      item.html.length > 0 &&
+      supplied.findIndex((other) => other.filename === item.filename) === index,
+  );
+  if (!unique.length) return;
+
+  const start = unique.find((item) => item.filename === page) ?? unique[0];
+
   const form = document.createElement("form");
   form.method = "POST";
   form.action = `/api/preview${hash}`;
   form.target = "_blank";
   form.rel = "noopener";
+  form.acceptCharset = "UTF-8";
   form.style.display = "none";
+
+  const pageSet = document.createElement("textarea");
+  pageSet.name = "pages";
+  pageSet.value = JSON.stringify(
+    unique.map(({ filename, html }) => ({ filename, html })),
+  );
+  form.appendChild(pageSet);
+
+  const startPage = document.createElement("input");
+  startPage.type = "hidden";
+  startPage.name = "page";
+  startPage.value = start.filename;
+  form.appendChild(startPage);
 
   const field = document.createElement("textarea");
   field.name = "html";
-  field.value = html;
+  field.value = start.html;
   form.appendChild(field);
 
   document.body.appendChild(form);

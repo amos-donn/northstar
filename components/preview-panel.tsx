@@ -158,7 +158,7 @@ export function PreviewPanel({
   function openMapTab() {
     if (!html) return;
     const hash = /id=["']visit["']/.test(html) ? "#visit" : "";
-    openHtmlInNewTab(html, hash);
+    openHtmlInNewTab(html, { hash });
     notify("Opened the build in a new tab", {
       description:
         "Google Maps renders in the new tab; the sandboxed preview blocks the map frame.",

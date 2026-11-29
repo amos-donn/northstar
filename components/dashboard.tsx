@@ -189,6 +189,7 @@ function DashboardInner() {
     useState<PreviewViewport>("desktop");
 
   const logId = useRef(0);
+  const activeStepRef = useRef<StepId | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const resultRef = useRef(false);
   const demoTokenRef = useRef(0);
@@ -214,16 +215,20 @@ function DashboardInner() {
     if (configReady) writeByok(config);
   }, [config, configReady]);
 
-  const pushLog = useCallback((text: string, level: LogLevel = "info") => {
-    logId.current += 1;
-    const entry: LogEntry = {
-      id: logId.current,
-      time: formatClock(),
-      text,
-      level,
-    };
-    setLogs((previous) => [...previous.slice(-240), entry]);
-  }, []);
+  const pushLog = useCallback(
+    (text: string, level: LogLevel = "info", step = activeStepRef.current) => {
+      logId.current += 1;
+      const entry: LogEntry = {
+        id: logId.current,
+        time: formatClock(),
+        text,
+        level,
+        ...(step ? { step } : {}),
+      };
+      setLogs((previous) => [...previous.slice(-240), entry]);
+    },
+    [],
+  );
 
   useEffect(
     () => () => {
@@ -285,6 +290,9 @@ function DashboardInner() {
           break;
         }
         case "step": {
+          if (event.status === "active" || event.status === "error") {
+            activeStepRef.current = event.id;
+          }
           setSteps((previous) =>
             previous.map((step) =>
               step.id === event.id
@@ -380,6 +388,7 @@ function DashboardInner() {
     clearHtmlStream();
     setAudit(null);
     setLogs([]);
+    activeStepRef.current = null;
     setMeta(null);
     setSteps(pendingSteps());
     setPreviewView("preview");
@@ -503,6 +512,7 @@ function DashboardInner() {
     clearHtmlStream();
     setAudit(null);
     setLogs([]);
+    activeStepRef.current = null;
     setMeta({ provider: "demo", model: "seeded sample" });
     setStatus("running");
     setSteps(pendingSteps());
@@ -518,6 +528,7 @@ function DashboardInner() {
     for (const phase of DEMO_SEQUENCE) {
       if (demoTokenRef.current !== token) return;
 
+      activeStepRef.current = phase.id;
       setSteps((previous) =>
         previous.map((step) =>
           step.id === phase.id

@@ -127,7 +127,7 @@ const MOBILE_RULES = `Mobile rules — the phone is the primary screen:
 - Use fluid type (clamp() or responsive text classes), body copy at least 16px, and natural wrapping for long names, addresses and labels. Never use fixed pixel widths, table layouts, or a desktop canvas scaled down.
 - Start every grid as one column. Only add columns at md or lg. Stack the header, hero actions, hours and address cards, visit block, map and footer.
 - Make every phone action at least 44x44px (for example min-h-[44px]). Phone links use tel:, email uses mailto:, directions use the verified maps link. Never use hover to reveal the only copy of a fact or action.
-- Give the header a real mobile menu below md: aria-expanded, aria-controls, a full-width panel or simple sheet, 44px links, close on link tap, Escape and outside click. Never hide the only navigation or primary action.
+- Give the header a real mobile menu below md: a popup panel or sheet opened in place (aria-expanded, aria-controls), 44px links, close on link tap, Escape and outside click. The menu button must never navigate; menus and navigation panels open as popups. Never hide the only navigation or primary action.
 - Use min-h-svh or 100svh rather than 100vh. A sticky mobile call or visit bar is allowed only with a verified phone or address; it must sit above the safe area and must never cover the map, footer, or form fields.
 - Images, maps and embeds use w-full max-w-full with height:auto or a fixed aspect-ratio. Never put essential text on a background image.
 - Check the composition at 320px, 390px, 768px and 1280px. Do not use overflow-x:hidden to mask a broken layout.`;
