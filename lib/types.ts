@@ -82,6 +82,13 @@ export interface SiteImage {
   source: string;
 }
 
+/** A logo or icon taken from the business's own site for the replacement build. */
+export interface LogoAsset {
+  url: string;
+  kind: "logo" | "icon";
+  source: string;
+}
+
 export interface OwnerPhotoMeta {
   id: string;
   alt: string;
@@ -125,6 +132,25 @@ export interface PageSpeedSummary {
   screenshot: string | null;
 }
 
+/**
+ * A keyless load estimate built from the homepage's own HTML, headers and a
+ * small sample of its assets. It stands in for PageSpeed when Google's shared
+ * anonymous quota is exhausted, and is deliberately labelled as an estimate.
+ */
+export interface LoadProfile {
+  score: number;
+  ttfbMs: number | null;
+  htmlBytes: number;
+  transferBytes: number | null;
+  sampledAssets: number;
+  renderBlockingScripts: number;
+  styleSheets: number;
+  scripts: number;
+  images: number;
+  compressed: boolean;
+  cacheable: boolean;
+}
+
 export interface SiteMeasurements {
   url: string;
   finalUrl: string;
@@ -133,6 +159,7 @@ export interface SiteMeasurements {
   statusCode: number | null;
   https: boolean;
   pageSpeed: PageSpeedSummary | null;
+  loadProfile?: LoadProfile | null;
   checks: MeasurementCheck[];
   notes: string[];
 }
@@ -203,6 +230,7 @@ export interface AuditResult {
   executiveBrief: string;
   websiteHtml: string;
   images?: SiteImage[];
+  logo?: LogoAsset;
   photos?: OwnerPhotoMeta[];
   pages?: SitePage[];
   measurements?: SiteMeasurements;
@@ -230,6 +258,7 @@ export interface AuditCheckpoint {
   siteText: string;
   digest: string;
   images: SiteImage[];
+  logo?: LogoAsset | null;
   sources: SourceRef[];
   measurements: SiteMeasurements | null;
   audit?: AuditResult;

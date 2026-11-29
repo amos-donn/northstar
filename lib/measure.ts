@@ -1,5 +1,6 @@
 import { normalizeUrl } from "./tools";
 import type {
+  LoadProfile,
   MeasurementCheck,
   PageSpeedSummary,
   SiteMeasurements,
@@ -263,6 +264,22 @@ export function measurementEvidence(
         .join(" · "),
     });
   }
+  const load = measurements.loadProfile;
+  if (!speed && load) {
+    evidence.push({
+      label: "Estimated load profile",
+      detail: [
+        `${load.score}/100 keyless estimate`,
+        load.ttfbMs !== null ? `${load.ttfbMs}ms response` : null,
+        `${Math.round(load.htmlBytes / 1024)}KB HTML`,
+        load.renderBlockingScripts
+          ? `${load.renderBlockingScripts} render-blocking script${load.renderBlockingScripts === 1 ? "" : "s"}`
+          : "no render-blocking scripts",
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    });
+  }
   if (measurements.statusCode !== null) {
     evidence.push({
       label: "Homepage response",
@@ -275,6 +292,187 @@ export function measurementEvidence(
     }
   }
   return evidence.slice(0, 10);
+}
+
+/* ── Keyless load profile ──────────────────────────────────────────────────── */
+
+const ASSET_SAMPLE_LIMIT = 5;
+const ASSET_TIMEOUT = 4_500;
+const TRACKER_HOST =
+  /(google-analytics|googletagmanager|doubleclick|facebook|hotjar|segment|mixpanel|clarity\.ms|intercom|cookiebot|onetrust)/i;
+
+function tagAttr(tag: string, name: string): string | undefined {
+  const match = tag.match(
+    new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"),
+  );
+  return match?.[2] ?? match?.[3] ?? match?.[4];
+}
+
+function absoluteAsset(raw: string | undefined, base: string): string | null {
+  if (!raw) return null;
+  try {
+    const url = new URL(raw.trim(), base);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    if (TRACKER_HOST.test(url.hostname)) return null;
+    url.hash = "";
+    return url.toString();
+  } catch {
+    return null;
+  }
+}
+
+function htmlResourceStats(html: string, base: string) {
+  const seen = new Set<string>();
+  const assets: string[] = [];
+  const addAsset = (raw: string | undefined) => {
+    const url = absoluteAsset(raw, base);
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    assets.push(url);
+  };
+
+  let styleSheets = 0;
+  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+    const rel = (tagAttr(tag, "rel") ?? "").toLowerCase();
+    if (!rel.includes("stylesheet")) continue;
+    styleSheets += 1;
+    addAsset(tagAttr(tag, "href"));
+  }
+
+  let scripts = 0;
+  let renderBlockingScripts = 0;
+  for (const tag of html.match(/<script\b[^>]*>/gi) ?? []) {
+    if (!tagAttr(tag, "src")) continue;
+    scripts += 1;
+    const blocking =
+      !/\b(defer|async)\b/i.test(tag) &&
+      !/type\s*=\s*["']module["']/i.test(tag);
+    if (blocking) renderBlockingScripts += 1;
+    addAsset(tagAttr(tag, "src"));
+  }
+
+  const imageTags = html.match(/<img\b[^>]*>/gi) ?? [];
+  for (const tag of imageTags.slice(0, 2)) {
+    addAsset(tagAttr(tag, "src") ?? tagAttr(tag, "data-src"));
+  }
+
+  return {
+    styleSheets,
+    scripts,
+    renderBlockingScripts,
+    images: imageTags.length,
+    assets: assets.slice(0, ASSET_SAMPLE_LIMIT),
+  };
+}
+
+/** HEAD first; a ranged GET covers hosts that refuse HEAD. */
+async function assetBytes(url: string, outer?: AbortSignal): Promise<number | null> {
+  try {
+    const head = await get(
+      url,
+      { method: "HEAD", headers: { "User-Agent": USER_AGENT, Accept: "*/*" } },
+      ASSET_TIMEOUT,
+      outer,
+    );
+    if (head.ok) {
+      const size = Number.parseInt(head.headers.get("content-length") ?? "", 10);
+      if (Number.isFinite(size) && size > 0) return size;
+    }
+  } catch {
+    /* ranged GET below */
+  }
+
+  try {
+    const response = await get(
+      url,
+      {
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "*/*",
+          Range: "bytes=0-1023",
+        },
+      },
+      ASSET_TIMEOUT,
+      outer,
+    );
+    if (!response.ok && response.status !== 206) return null;
+    void response.body?.cancel().catch(() => undefined);
+    const range = response.headers.get("content-range");
+    const total = Number.parseInt(range?.split("/")[1] ?? "", 10);
+    if (Number.isFinite(total) && total > 0) return total;
+    const size = Number.parseInt(response.headers.get("content-length") ?? "", 10);
+    return Number.isFinite(size) && size > 0 ? size : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A transparent, browser-free estimate of how heavy the homepage is. It never
+ * claims to be Lighthouse: it reads the document, its headers and a handful of
+ * its assets, then scores the things a small business can actually fix.
+ */
+async function buildLoadProfile({
+  html,
+  base,
+  headers,
+  responseMs,
+  outer,
+}: {
+  html: string;
+  base: string;
+  headers: Headers | null;
+  responseMs: number | null;
+  outer?: AbortSignal;
+}): Promise<LoadProfile> {
+  const stats = htmlResourceStats(html, base);
+  const sizes = await Promise.all(stats.assets.map((url) => assetBytes(url, outer)));
+  const known = sizes.filter((size): size is number => typeof size === "number");
+
+  const declared = Number.parseInt(headers?.get("content-length") ?? "", 10);
+  const htmlBytes =
+    Number.isFinite(declared) && declared > 0
+      ? declared
+      : new TextEncoder().encode(html).length;
+  const transferBytes = known.length
+    ? htmlBytes + known.reduce((sum, size) => sum + size, 0)
+    : null;
+  const compressed = /\b(gzip|br|deflate|zstd)\b/i.test(
+    headers?.get("content-encoding") ?? "",
+  );
+  const cacheControl = headers?.get("cache-control") ?? "";
+  const cacheable = /(max-age=[1-9]|s-maxage=[1-9]|immutable)/i.test(cacheControl);
+
+  let score = 100;
+  if (responseMs !== null) {
+    if (responseMs > 800) score -= 12;
+    else if (responseMs > 400) score -= 5;
+  }
+  if (htmlBytes > 120_000) score -= 10;
+  else if (htmlBytes > 60_000) score -= 4;
+  score -= Math.min(20, stats.renderBlockingScripts * 7);
+  score -= Math.max(0, stats.styleSheets - 2) * 3;
+  if (!compressed) score -= 10;
+  if (!cacheable) score -= 6;
+  if (transferBytes !== null) {
+    if (transferBytes > 1_500_000) score -= 15;
+    else if (transferBytes > 700_000) score -= 7;
+  }
+  if (stats.images > 20) score -= 5;
+
+  return {
+    score: Math.max(15, Math.min(100, Math.round(score))),
+    ttfbMs: responseMs,
+    htmlBytes,
+    transferBytes,
+    sampledAssets: stats.assets.length,
+    renderBlockingScripts: stats.renderBlockingScripts,
+    styleSheets: stats.styleSheets,
+    scripts: stats.scripts,
+    images: stats.images,
+    compressed,
+    cacheable,
+  };
 }
 
 export async function measureSite(
@@ -290,6 +488,7 @@ export async function measureSite(
   let https = startedUrl.startsWith("https://");
   let html = "";
   let headers: Headers | null = null;
+  let responseMs: number | null = null;
 
   const speedPromise = fetchPageSpeed(startedUrl, outer).catch((error) => {
     notes.push(
@@ -300,6 +499,7 @@ export async function measureSite(
 
   let fetchError = "";
   try {
+    const requestStarted = Date.now();
     const response = await get(
       startedUrl,
       {
@@ -312,6 +512,7 @@ export async function measureSite(
       15_000,
       outer,
     );
+    responseMs = Date.now() - requestStarted;
     statusCode = response.status;
     finalUrl = response.url || startedUrl;
     https = finalUrl.startsWith("https://");
@@ -326,6 +527,21 @@ export async function measureSite(
 
   const pageSpeed = await speedPromise;
   const checks: MeasurementCheck[] = [];
+
+  let loadProfile: LoadProfile | null = null;
+  if (html) {
+    try {
+      loadProfile = await buildLoadProfile({
+        html,
+        base: finalUrl,
+        headers,
+        responseMs,
+        outer,
+      });
+    } catch {
+      /* the estimate is optional; the rest of the measurement still stands */
+    }
+  }
 
   checks.push(
     check(
@@ -538,8 +754,45 @@ export async function measureSite(
     /* ignore */
   }
 
+  if (loadProfile) {
+    const kb = (bytes: number) => Math.round(bytes / 1024);
+    checks.push(
+      check(
+        "load",
+        "Estimated load profile",
+        loadProfile.score >= 80
+          ? "pass"
+          : loadProfile.score >= 55
+            ? "warn"
+            : "fail",
+        [
+          `${loadProfile.score}/100 keyless estimate`,
+          responseMs !== null ? `${responseMs}ms response` : null,
+          `${kb(loadProfile.htmlBytes)}KB HTML`,
+          loadProfile.transferBytes !== null
+            ? `~${kb(loadProfile.transferBytes)}KB with ${loadProfile.sampledAssets} sampled assets`
+            : null,
+          loadProfile.renderBlockingScripts
+            ? `${loadProfile.renderBlockingScripts} render-blocking script${loadProfile.renderBlockingScripts === 1 ? "" : "s"}`
+            : "no render-blocking scripts",
+          loadProfile.compressed ? "compressed" : "not compressed",
+          loadProfile.cacheable ? "cacheable" : "no cache header",
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      ),
+    );
+  }
+
   if (pageSpeed) {
     notes.push("PageSpeed scores were measured with Google Lighthouse on a mobile profile.");
+  }
+  if (loadProfile) {
+    notes.push(
+      pageSpeed
+        ? "The load profile is a keyless estimate from the homepage HTML, headers and sampled asset sizes; it is not a Lighthouse score."
+        : "Google PageSpeed was unavailable, so the keyless load estimate stands in for lab performance. It reads the homepage HTML, headers and sampled asset sizes — not a Lighthouse run.",
+    );
   }
 
   return {
@@ -550,6 +803,7 @@ export async function measureSite(
     statusCode,
     https,
     pageSpeed,
+    loadProfile,
     checks,
     notes,
   };

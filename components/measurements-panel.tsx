@@ -163,6 +163,7 @@ export function MeasurementsPanel({
   }
 
   const speed: PageSpeedSummary | null = measurements.pageSpeed;
+  const load = measurements.loadProfile ?? null;
   const issues = measurements.checks.filter(
     (check) => check.status === "fail" || check.status === "warn",
   );
@@ -175,10 +176,17 @@ export function MeasurementsPanel({
           <span className="text-[13px] font-medium tracking-[-0.01em] text-[#FAFAFA]">
             Measured evidence
           </span>
-          <span className="inline-flex items-center gap-1 rounded-full border border-[#4ADE80]/20 bg-[#4ADE80]/[0.06] px-1.5 py-0.5 text-[9px] font-medium text-[#86EFAC]">
-            <Gauge className="h-2.5 w-2.5" aria-hidden />
-            PageSpeed
-          </span>
+          {speed ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#4ADE80]/20 bg-[#4ADE80]/[0.06] px-1.5 py-0.5 text-[9px] font-medium text-[#86EFAC]">
+              <Gauge className="h-2.5 w-2.5" aria-hidden />
+              PageSpeed
+            </span>
+          ) : load ? (
+            <span className="inline-flex items-center gap-1 rounded-full border border-[#FCD34D]/20 bg-[#FCD34D]/[0.06] px-1.5 py-0.5 text-[9px] font-medium text-[#FCD34D]">
+              <Activity className="h-2.5 w-2.5" aria-hidden />
+              Keyless estimate
+            </span>
+          ) : null}
           <span className="hidden items-center gap-1 rounded-full border border-white/[0.09] px-1.5 py-0.5 text-[9px] font-medium text-[#A1A1AA] sm:inline-flex">
             <Activity className="h-2.5 w-2.5" aria-hidden />
             Live fetch
@@ -200,8 +208,8 @@ export function MeasurementsPanel({
       <div className="grid gap-px bg-white/[0.06] sm:grid-cols-2 xl:grid-cols-4">
         <ScoreTile
           label="Performance"
-          value={speed?.performance ?? null}
-          note="Mobile lab"
+          value={speed?.performance ?? load?.score ?? null}
+          note={speed ? "Mobile lab" : load ? "Estimated, no API" : "Not measured"}
         />
         <ScoreTile
           label="Accessibility"
@@ -237,9 +245,11 @@ export function MeasurementsPanel({
             <div className="flex h-[180px] flex-col items-center justify-center rounded-[8px] border border-dashed border-white/[0.1] bg-[#0B0B0D] px-4 text-center">
               <Gauge className="h-4 w-4 text-[#3F3F46]" aria-hidden />
               <p className="mt-2 text-[10.5px] leading-relaxed text-[#52525B]">
-                {measurements.reachable
-                  ? "PageSpeed returned no screenshot for this page."
-                  : "The current site could not be reached for a screenshot."}
+                {!measurements.reachable
+                  ? "The current site could not be reached for a screenshot."
+                  : load
+                    ? "No page screenshot without PageSpeed. The keyless load estimate is below."
+                    : "PageSpeed returned no screenshot for this page."}
               </p>
             </div>
           )}
@@ -259,38 +269,71 @@ export function MeasurementsPanel({
             Field and lab signals
           </p>
           <div className="grid grid-cols-2 gap-2">
-            <Vital
-              label="LCP"
-              value={formatMs(speed?.fieldLcpMs ?? speed?.lcpMs ?? null)}
-              good={
-                speed?.fieldLcpMs || speed?.lcpMs
-                  ? (speed.fieldLcpMs ?? speed.lcpMs ?? 0) <= 2500
-                  : null
-              }
-            />
-            <Vital
-              label="CLS"
-              value={
-                typeof speed?.cls === "number" ? speed.cls.toFixed(2) : "—"
-              }
-              good={typeof speed?.cls === "number" ? speed.cls <= 0.1 : null}
-            />
-            <Vital
-              label="TBT"
-              value={formatMs(speed?.tbtMs ?? null)}
-              good={
-                typeof speed?.tbtMs === "number" ? speed.tbtMs <= 200 : null
-              }
-            />
-            <Vital
-              label="Page weight"
-              value={formatBytes(speed?.totalBytes ?? null)}
-              good={
-                typeof speed?.totalBytes === "number"
-                  ? speed.totalBytes <= 1.5 * 1024 * 1024
-                  : null
-              }
-            />
+            {speed ? (
+              <>
+                <Vital
+                  label="LCP"
+                  value={formatMs(speed.fieldLcpMs ?? speed.lcpMs ?? null)}
+                  good={
+                    speed.fieldLcpMs || speed.lcpMs
+                      ? (speed.fieldLcpMs ?? speed.lcpMs ?? 0) <= 2500
+                      : null
+                  }
+                />
+                <Vital
+                  label="CLS"
+                  value={
+                    typeof speed.cls === "number" ? speed.cls.toFixed(2) : "—"
+                  }
+                  good={typeof speed.cls === "number" ? speed.cls <= 0.1 : null}
+                />
+                <Vital
+                  label="TBT"
+                  value={formatMs(speed.tbtMs ?? null)}
+                  good={
+                    typeof speed.tbtMs === "number" ? speed.tbtMs <= 200 : null
+                  }
+                />
+                <Vital
+                  label="Page weight"
+                  value={formatBytes(speed.totalBytes ?? null)}
+                  good={
+                    typeof speed.totalBytes === "number"
+                      ? speed.totalBytes <= 1.5 * 1024 * 1024
+                      : null
+                  }
+                />
+              </>
+            ) : (
+              <>
+                <Vital
+                  label="Response"
+                  value={formatMs(load?.ttfbMs ?? null)}
+                  good={
+                    typeof load?.ttfbMs === "number" ? load.ttfbMs <= 800 : null
+                  }
+                />
+                <Vital
+                  label="HTML"
+                  value={load ? formatBytes(load.htmlBytes) : "—"}
+                  good={load ? load.htmlBytes <= 120 * 1024 : null}
+                />
+                <Vital
+                  label="Page weight"
+                  value={formatBytes(load?.transferBytes ?? null)}
+                  good={
+                    typeof load?.transferBytes === "number"
+                      ? load.transferBytes <= 1.5 * 1024 * 1024
+                      : null
+                  }
+                />
+                <Vital
+                  label="Sampled requests"
+                  value={load ? String(load.sampledAssets) : "—"}
+                  good={load ? load.sampledAssets <= 12 : null}
+                />
+              </>
+            )}
           </div>
 
           <div className="mt-3 rounded-[8px] border border-white/[0.07] bg-[#0B0B0D] p-3">

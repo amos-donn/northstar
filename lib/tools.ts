@@ -1,4 +1,4 @@
-import type { SiteImage } from "./types";
+import type { LogoAsset, SiteImage } from "./types";
 
 export class ToolConfigError extends Error {
   constructor(message: string) {
@@ -664,19 +664,34 @@ function imageCandidates(html: string, base: string): ImageCandidate[] {
   });
 }
 
-function usefulImageResponse(headers: Headers): boolean {
+interface ImageCheckOptions {
+  /** Logos are often SVG; a photo is not. */
+  allowSvg?: boolean;
+  /** Icons can be much smaller than a useful photo. */
+  minBytes?: number;
+  maxBytes?: number;
+}
+
+function usefulImageResponse(
+  headers: Headers,
+  { allowSvg = false, minBytes = 12_000, maxBytes = 12_000_000 }: ImageCheckOptions = {},
+): boolean {
   const type = (headers.get("content-type") ?? "").toLowerCase();
-  if (!type.startsWith("image/") || type.includes("svg")) return false;
+  if (!type.startsWith("image/")) return false;
+  if (!allowSvg && type.includes("svg")) return false;
   const range = headers.get("content-range");
   const total = range
     ? Number.parseInt(range.split("/")[1] ?? "", 10)
     : Number.parseInt(headers.get("content-length") ?? "", 10);
   if (!Number.isFinite(total) || total <= 0) return true;
-  return total >= 12_000 && total <= 12_000_000;
+  return total >= minBytes && total <= maxBytes;
 }
 
 /** HEAD first; some hosts reject it, so fall back to a 2 KB ranged GET. */
-async function imageLoads(url: string): Promise<boolean> {
+async function imageLoads(
+  url: string,
+  options: ImageCheckOptions = {},
+): Promise<boolean> {
   try {
     const head = await fetch(url, {
       method: "HEAD",
@@ -684,7 +699,7 @@ async function imageLoads(url: string): Promise<boolean> {
       signal: AbortSignal.timeout(5_000),
       cache: "no-store",
     });
-    if (head.ok) return usefulImageResponse(head.headers);
+    if (head.ok) return usefulImageResponse(head.headers, options);
   } catch {
     /* fall through to a ranged GET */
   }
@@ -701,7 +716,7 @@ async function imageLoads(url: string): Promise<boolean> {
     });
     if (!get.ok) return false;
     void get.body?.cancel().catch(() => undefined);
-    return usefulImageResponse(get.headers);
+    return usefulImageResponse(get.headers, options);
   } catch {
     return false;
   }
@@ -803,4 +818,186 @@ export async function collectSiteImages(
   }
 
   return images;
+}
+
+/* ── Business logo ───────────────────────────────────────────────────────── */
+
+/** A logo strip, payment badge or partner mark is not the business's own logo. */
+const LOGO_JUNK =
+  /(partner|sponsor|client|payment|social|platform|award|press|badge|review)/i;
+
+function tagAttribute(tag: string, name: string): string | undefined {
+  const match = tag.match(
+    new RegExp(`\\b${name}\\s*=\\s*("([^"]*)"|'([^']*)'|([^\\s>]+))`, "i"),
+  );
+  return match?.[2] ?? match?.[3] ?? match?.[4];
+}
+
+function jsonLdLogoUrls(html: string): string[] {
+  const urls: string[] = [];
+  const blocks = html.matchAll(
+    /<script\b[^>]*type\s*=\s*["']application\/ld\+json["'][^>]*>([\s\S]*?)<\/script>/gi,
+  );
+  for (const block of blocks) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(block[1].trim());
+    } catch {
+      continue;
+    }
+    const walk = (value: unknown, depth: number) => {
+      if (depth > 6 || !value || typeof value !== "object") return;
+      if (Array.isArray(value)) {
+        for (const item of value) walk(item, depth + 1);
+        return;
+      }
+      for (const [key, child] of Object.entries(
+        value as Record<string, unknown>,
+      )) {
+        if (/^logo$/i.test(key)) {
+          if (typeof child === "string") {
+            urls.push(child);
+          } else if (child && typeof child === "object") {
+            const record = child as Record<string, unknown>;
+            const url = record.url ?? record.contentUrl;
+            if (typeof url === "string") urls.push(url);
+          }
+        } else {
+          walk(child, depth + 1);
+        }
+      }
+    };
+    walk(parsed, 0);
+  }
+  return urls;
+}
+
+function iconPixelArea(sizes: string | undefined): number {
+  if (!sizes) return 0;
+  let best = 0;
+  for (const token of sizes.split(/\s+/)) {
+    const match = token.match(/^(\d+)x(\d+)$/i);
+    if (!match) continue;
+    best = Math.max(
+      best,
+      Number.parseInt(match[1], 10) * Number.parseInt(match[2], 10),
+    );
+  }
+  return best;
+}
+
+/**
+ * Rank every plausible logo on the page: structured data first, then a
+ * header lockup, then the touch icon and the largest declared favicon.
+ */
+function logoCandidates(
+  html: string,
+  base: string,
+): { url: string; kind: LogoAsset["kind"]; weight: number }[] {
+  const seen = new Set<string>();
+  const candidates: { url: string; kind: LogoAsset["kind"]; weight: number }[] =
+    [];
+  const push = (
+    raw: string | undefined,
+    kind: LogoAsset["kind"],
+    weight: number,
+  ) => {
+    const url = toAbsoluteImage(raw, base);
+    if (!url || seen.has(url)) return;
+    seen.add(url);
+    candidates.push({ url, kind, weight });
+  };
+
+  for (const url of jsonLdLogoUrls(html)) push(url, "logo", 100);
+
+  for (const tag of html.match(/<meta\b[^>]*>/gi) ?? []) {
+    if (!/(og:logo|logo)/i.test(tag)) continue;
+    push(tagAttribute(tag, "content"), "logo", 70);
+  }
+
+  for (const tag of html.match(/<link\b[^>]*>/gi) ?? []) {
+    const rel = (tagAttribute(tag, "rel") ?? "").toLowerCase();
+    if (!rel.includes("icon") || rel.includes("mask-icon")) continue;
+    const weight =
+      40 + Math.min(20, iconPixelArea(tagAttribute(tag, "sizes")) / 1_000);
+    push(tagAttribute(tag, "href"), "icon", weight);
+  }
+
+  const scanImages = (source: string, inHeader: boolean) => {
+    for (const tag of source.match(/<img\b[^>]*>/gi) ?? []) {
+      const haystack = [
+        tagAttribute(tag, "src"),
+        tagAttribute(tag, "alt"),
+        tagAttribute(tag, "class"),
+        tagAttribute(tag, "id"),
+      ]
+        .filter(Boolean)
+        .join(" ");
+      if (!/(logo|wordmark|brandmark|brand-mark|site-mark)/i.test(haystack))
+        continue;
+      if (LOGO_JUNK.test(haystack)) continue;
+      const weight = inHeader ? 80 : 55;
+      push(
+        tagAttribute(tag, "src") ??
+          tagAttribute(tag, "data-src") ??
+          tagAttribute(tag, "data-lazy-src"),
+        "logo",
+        weight,
+      );
+    }
+  };
+
+  const header = html.match(/<header\b[\s\S]*?<\/header>/i)?.[0] ?? "";
+  if (header) scanImages(header, true);
+  scanImages(html, false);
+
+  return candidates.sort((a, b) => b.weight - a.weight);
+}
+
+/**
+ * Find the business's own logo so the replacement site can carry its real mark
+ * instead of a generic icon. Only a URL that actually loads as an image is
+ * returned; SVG is allowed here because most wordmarks are vector.
+ */
+export async function collectSiteLogo(
+  rawSiteUrl: string,
+): Promise<LogoAsset | null> {
+  const siteUrl = normalizeUrl(rawSiteUrl);
+  if (!siteUrl) return null;
+
+  let host = siteUrl;
+  try {
+    host = new URL(siteUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    /* keep the raw URL as the label */
+  }
+
+  const candidates = logoCandidates((await fetchHtml(siteUrl)) ?? "", siteUrl);
+  try {
+    const origin = new URL(siteUrl).origin;
+    for (const path of [
+      "/apple-touch-icon.png",
+      "/favicon.svg",
+      "/favicon.ico",
+    ]) {
+      const url = `${origin}${path}`;
+      if (candidates.some((candidate) => candidate.url === url)) continue;
+      candidates.push({ url, kind: "icon", weight: 10 });
+    }
+  } catch {
+    /* the URL already parsed above; nothing to add */
+  }
+
+  for (const candidate of candidates.slice(0, 8)) {
+    if (
+      await imageLoads(candidate.url, {
+        allowSvg: true,
+        minBytes: 600,
+        maxBytes: 5_000_000,
+      })
+    ) {
+      return { url: candidate.url, kind: candidate.kind, source: host };
+    }
+  }
+  return null;
 }

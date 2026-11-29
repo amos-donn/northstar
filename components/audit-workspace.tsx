@@ -792,9 +792,25 @@ function WorkspaceInner({ id }: { id: string }) {
                     </span>
                   ) : null}
                 </div>
-                <h1 className="mt-2.5 text-[clamp(1.75rem,3.3vw,2.4rem)] font-semibold leading-[1.02] tracking-[-0.05em] text-[#FAFAFA]">
-                  {record.businessName}
-                </h1>
+                <div className="mt-2.5 flex items-center gap-3">
+                  {record.result?.logo?.url ? (
+                    <span
+                      className="grid h-11 w-11 shrink-0 place-items-center overflow-hidden rounded-[8px] border border-white/[0.09] bg-white/[0.04] p-1.5"
+                      title={`Logo extracted from ${record.result.logo.source}`}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={record.result.logo.url}
+                        alt={`${record.businessName} logo`}
+                        className="h-full w-full object-contain"
+                        referrerPolicy="no-referrer"
+                      />
+                    </span>
+                  ) : null}
+                  <h1 className="text-[clamp(1.75rem,3.3vw,2.4rem)] font-semibold leading-[1.02] tracking-[-0.05em] text-[#FAFAFA]">
+                    {record.businessName}
+                  </h1>
+                </div>
                 <p className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-[12px] text-[#71717A]">
                   <span className="inline-flex items-center gap-1">
                     <MapPin className="h-3 w-3" aria-hidden />

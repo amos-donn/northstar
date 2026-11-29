@@ -8,6 +8,7 @@ import {
 } from "./llm";
 import {
   collectSiteImages,
+  collectSiteLogo,
   firecrawlMap,
   hasFirecrawlAccess,
   hasSearchAccess,
@@ -40,6 +41,7 @@ import type {
   BusinessVertical,
   Competitor,
   Impact,
+  LogoAsset,
   LogLevel,
   OwnerPhoto,
   QualityReport,
@@ -470,6 +472,9 @@ function fallbackSite(audit: AuditResult, map: MapDetails): string {
   const address = business.address
     ? `<div class="rounded-2xl border border-[#14231C]/10 bg-[#F7F2E7] p-4 sm:p-5"><p class="font-mono text-[10px] uppercase tracking-[0.18em] text-[#14231C]/45">Find us</p><p class="mt-2 text-[15px] leading-relaxed sm:text-base">${escapeHtml(business.address)}</p></div>`
     : "";
+  const brand = audit.logo
+    ? `<img src="${escapeHtml(audit.logo.url)}" alt="${name}" width="36" height="36" class="h-9 w-auto max-w-[76px] object-contain" loading="eager" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none'">`
+    : `<span class="grid h-9 w-9 place-items-center rounded-full bg-[#14231C] text-[#F7F2E7]"><i data-lucide="hammer" class="h-4 w-4"></i></span>`;
   const proof = audit.strengths
     .slice(0, 3)
     .map(
@@ -496,7 +501,7 @@ function fallbackSite(audit: AuditResult, map: MapDetails): string {
   <header class="border-b border-[#14231C]/10">
     <div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-5 sm:py-5">
       <div class="flex items-center gap-3">
-        <span class="grid h-9 w-9 place-items-center rounded-full bg-[#14231C] text-[#F7F2E7]"><i data-lucide="hammer" class="h-4 w-4"></i></span>
+        ${brand}
         <div>
           <p class="text-sm font-medium">${name}</p>
           <p class="mono text-[9px] uppercase tracking-[0.18em] text-[#14231C]/45">${town}</p>
@@ -586,6 +591,7 @@ class AuditRun {
   private website: string | null = null;
   private siteText = "";
   private images: SiteImage[] = [];
+  private logo: LogoAsset | null = null;
   private mapDetailsCache: MapDetails | null = null;
   private searchPreference: "site" | "open" = "open";
   private town: string;
@@ -1174,7 +1180,12 @@ Record only what the results actually show. Do not invent a competitor's strengt
       const socials = [...this.sources.keys()].filter((url) =>
         /instagram\.com|facebook\.com|nextdoor\.com/i.test(url),
       );
-      this.images = await collectSiteImages(this.website, socials);
+      const [images, logo] = await Promise.all([
+        collectSiteImages(this.website, socials),
+        collectSiteLogo(this.website),
+      ]);
+      this.images = images;
+      this.logo = logo;
       if (this.images.length) {
         this.log(
           `${this.images.length} verified photo${this.images.length === 1 ? "" : "s"} found on the business's own pages.`,
@@ -1185,6 +1196,12 @@ Record only what the results actually show. Do not invent a competitor's strengt
           "No usable business photos surfaced; the replacement site will use type, color and SVG only.",
         );
       }
+      this.log(
+        this.logo
+          ? `Business logo extracted from its own site: ${this.logo.url}`
+          : "No logo could be extracted from the site; the replacement will use a typographic wordmark.",
+        this.logo ? "ok" : "info",
+      );
     } catch (error) {
       this.log(
         `Photo collection skipped: ${error instanceof Error ? condense(error.message, 120) : "network error"}`,
@@ -1220,6 +1237,7 @@ Record only what the results actually show. Do not invent a competitor's strengt
       siteText: this.siteText,
       digest: this.digest() || this.checkpointDigest,
       images: this.images,
+      logo: this.logo,
       sources: this.sourceList(),
       measurements: this.measurements,
       ...(audit ? { audit } : {}),
@@ -1269,9 +1287,21 @@ Record only what the results actually show. Do not invent a competitor's strengt
           .filter(Boolean)
           .join(" · ")
       : "PageSpeed unavailable";
+    const load = m.loadProfile;
+    const loadLine = load
+      ? `Estimated load profile (keyless; not Lighthouse): ${load.score}/100 · ${
+          load.ttfbMs !== null ? `${load.ttfbMs}ms response` : "response time unknown"
+        } · ${Math.round(load.htmlBytes / 1024)}KB HTML · ${
+          load.transferBytes !== null
+            ? `~${Math.round(load.transferBytes / 1024)}KB with ${load.sampledAssets} sampled assets`
+            : "asset weight unavailable"
+        } · ${load.renderBlockingScripts} render-blocking script${load.renderBlockingScripts === 1 ? "" : "s"} · ${load.styleSheets} stylesheet${load.styleSheets === 1 ? "" : "s"} · ${load.images} images · ${load.compressed ? "compressed" : "not compressed"} · ${load.cacheable ? "cacheable" : "no cache header"}`
+      : null;
     return `Measured ${m.checkedAt} from ${m.finalUrl}
 HTTP ${m.statusCode ?? "unknown"}${m.https ? " over HTTPS" : " without HTTPS"}
 ${speedLine}
+${loadLine ?? ""}
+${load ? "Use the estimated load profile only as a plain-language estimate; never label it a PageSpeed or Lighthouse score." : ""}
 ${m.checks.map((item) => `- ${item.label}: ${item.status} — ${item.detail}`).join("\n")}
 Use these exact values when they matter. Never contradict a measured number or invent a score that was not measured.`;
   }
@@ -1634,6 +1664,7 @@ ${schema}${
       executiveBrief: asString(raw.executiveBrief),
       websiteHtml: "",
       images: this.images,
+      logo: this.logo ?? undefined,
       sources: this.sourceList(),
       warnings: [...this.warnings],
       generatedAt: new Date().toISOString(),
@@ -1725,6 +1756,7 @@ ${schema}${
       executiveBrief: `This brief was produced by Northstar's deterministic fallback after the selected model could not return a usable audit (${reason}). It is deliberately cautious: treat it as a starting map, not a final judgment.\n\nWhat the run did establish is that ${this.input.businessName}${hasWebsite ? " has a public website" : " has no current website (none was supplied)"} in ${this.town}${this.socialSignal ? ", with public review or social mentions available" : ", with a thin public footprint"}. ${this.competitorSignal ? "Nearby alternatives were surfaced during research." : "Competitor research was limited in this run."}\n\nBefore acting, re-run with a stronger model. The fastest wins remain the basics: one clear mobile page, consistent hours, and a service page for each thing the business actually sells.`,
       websiteHtml: "",
       images: this.images,
+      logo: this.logo ?? undefined,
       sources: this.sourceList(),
       warnings: [...this.warnings],
       generatedAt: new Date().toISOString(),
@@ -1792,6 +1824,13 @@ ${
     : "(none — build with type, color and inline SVG only)"
 }
 
+Business logo extracted from the business's own site during this run. This is the only logo you may use; it is a verified asset:
+${
+  this.logo
+    ? `${this.logo.url}\n   kind: ${this.logo.kind === "logo" ? "the site's own logo or wordmark" : "the site's touch icon or favicon mark"}\n   found on: ${this.logo.source}`
+    : "(none could be extracted — build a typographic wordmark, or an inline SVG mark drawn from the business's trade, and invent nothing else)"
+}
+
 Owner-supplied photos. These are verified by the owner and should be the first images used. Put the placeholder text exactly in the src attribute, for example <img src="{{PHOTO_1}}" ...>, and write a plain, accurate alt from the supplied hint:
 ${this.ownerPhotoBlock()}
 
@@ -1831,6 +1870,11 @@ Design decisions before you write markup:
 12. Copy: specific, plain and human. No em-dash pileups, no rule-of-three lists, no negative parallelism, no trailing "-ing" commentary, no hype. Read it aloud; if a sentence could belong to any business, rewrite it.
 13. Identity and navigation belong to this business, not to Northstar:
    - The header carries this business's own name or wordmark, its town, and a call or directions action. Never show Northstar, "replacement build", audit scores, or any app chrome.
+   - Brand mark: ${
+     this.logo
+       ? `use the extracted logo at ${this.logo.url} once in the header and, if it fits, once in the footer. Keep its proportions with object-contain, give it explicit dimensions (about 36–48px tall, w-auto) and alt text naming the business. Never stretch, recolor, crop, filter, box or place it on a busy photo. A square icon sits beside the business name; a wide wordmark may replace the text name. Do not pair it with a second invented mark.`
+       : "no logo was extracted, so build the wordmark from type or inline SVG using the palette and trade. Do not invent a logo image URL, an initial badge that reads as a logo, or a platform mark."
+   }
    - Every nav item must point at a section that exists on this page (for example #menu, #rooms, #products, #services, #visit) or at one of the second-level files listed below. The second-level files are: ${this.pagePlan().map((page) => `${page.filename} (${page.label})`).join(", ")}. Never link to any other .html file, a path like /about, the old domain, or href="#". The homepage itself is index.html.
    - External links (maps, social profiles) need target="_blank" rel="noopener noreferrer".
    - The mobile menu must close after a link is tapped.
@@ -1992,6 +2036,9 @@ Design direction from the homepage:
 Owner-supplied photos. Use the placeholders exactly in src attributes; write plain, accurate alt text from the hints:
 ${this.ownerPhotoBlock()}
 
+Business logo already used on the homepage (keep the exact same mark and placement):
+${this.logo ? this.logo.url : "(none — reuse the homepage's typographic wordmark, do not add a new mark)"}
+
 The homepage's head, header and footer are the visual source of truth. Reuse its fonts, colors, spacing, wordmark, navigation and footer, adapting only what the page needs:
 
 HEAD:
@@ -2149,6 +2196,7 @@ Return only the page blocks. No markdown fences, no commentary.`;
   private applyResume(resume: AuditCheckpoint): void {
     this.siteText = resume.siteText;
     this.images = resume.images;
+    this.logo = resume.logo ?? resume.audit?.logo ?? null;
     this.sources = new Map(
       resume.sources.map((source) => [source.url, source.title]),
     );
@@ -2175,6 +2223,7 @@ Return only the page blocks. No markdown fences, no commentary.`;
         mime,
       })),
       images: this.images,
+      logo: this.logo ?? undefined,
       playbook: {
         vertical: this.vertical,
         season: this.season,
