@@ -40,6 +40,7 @@ import { AgentTracker, type TrackerStep } from "./agent-tracker";
 import { AppHeader } from "./app-header";
 import { AuditPanel } from "./audit-panel";
 import { CommandBar } from "./command-bar";
+import { PixelGrid } from "./pixel-grid";
 import { CommandPalette, type CommandItem } from "./command-palette";
 import { PreviewPanel } from "./preview-panel";
 import { Scorecards } from "./scorecards";
@@ -823,8 +824,10 @@ function DashboardInner() {
       />
 
       <main className="mx-auto w-full max-w-[1320px] px-5 pb-8 pt-10 sm:px-8 sm:pt-14">
-        <section className="flex flex-col gap-10 xl:flex-row xl:items-end xl:justify-between">
-          <div className="max-w-[820px]">
+        <section className="relative isolate overflow-hidden py-10 sm:py-14">
+          <PixelGrid className="opacity-80" />
+
+          <div className="relative z-10 mx-auto flex max-w-[860px] flex-col items-center text-center">
             <span className="inline-flex items-center gap-2 text-[11px] font-medium text-[#A1A1AA]">
               <span className="h-1.5 w-1.5 rounded-full bg-ember" />
               Presidential SI Challenge
@@ -849,12 +852,12 @@ function DashboardInner() {
               </span>
             </h1>
 
-            <p className="mt-5 max-w-[56ch] text-[14px] leading-relaxed text-[#A1A1AA]">
+            <p className="mt-5 max-w-[52ch] text-[14px] leading-relaxed text-[#A1A1AA]">
               Northstar reads the public web, benchmarks three nearby businesses,
               and writes the replacement. One run, on your own model key.
             </p>
 
-            <div className="mt-5 flex flex-wrap items-center gap-x-5 gap-y-2 text-[11.5px] text-[#71717A]">
+            <div className="mt-5 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-[11.5px] text-[#71717A]">
               <span className="inline-flex items-center gap-1.5">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#4ADE80]/80" aria-hidden />
                 Public data only
@@ -870,28 +873,28 @@ function DashboardInner() {
             </div>
           </div>
 
-          <aside className="hidden w-[300px] shrink-0 xl:block">
-            <div className="panel p-4">
+          <aside className="relative z-10 mx-auto mt-9 hidden w-full max-w-[720px] lg:block">
+            <div className="panel px-4 py-3">
               <div className="flex items-center justify-between">
-                <span className="text-[12px] font-medium text-[#FAFAFA]">
+                <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-[#71717A]">
                   Run manifest
                 </span>
-                <span className="font-mono text-[10px] tabular-nums text-[#52525B]">~90s</span>
+                <span className="font-mono text-[10px] tabular-nums text-[#52525B]">
+                  5 steps · ~90s
+                </span>
               </div>
-              <ol className="mt-3.5 space-y-2.5">
+              <ol className="mt-2.5 grid grid-cols-5 gap-px overflow-hidden rounded-[6px] bg-white/[0.06]">
                 {RUN_MANIFEST.map((label, index) => (
-                  <li key={label} className="flex items-center gap-2.5">
-                    <span className="font-mono text-[10px] tabular-nums text-[#3F3F46]">
+                  <li key={label} className="bg-[#111113] px-2.5 py-2">
+                    <span className="font-mono text-[9.5px] tabular-nums text-[#3F3F46]">
                       {String(index + 1).padStart(2, "0")}
                     </span>
-                    <span className="h-px flex-1 bg-white/[0.07]" aria-hidden />
-                    <span className="text-[11.5px] text-[#A1A1AA]">{label}</span>
+                    <p className="mt-1 text-[10.5px] leading-tight text-[#A1A1AA]">
+                      {label}
+                    </p>
                   </li>
                 ))}
               </ol>
-              <div className="mt-3.5 border-t border-white/[0.07] pt-2.5 text-[10.5px] text-[#52525B]">
-                5 steps · about 90 seconds
-              </div>
             </div>
           </aside>
         </section>

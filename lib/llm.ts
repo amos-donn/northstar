@@ -207,7 +207,7 @@ function classify(
     )
   ) {
     return new ProviderError(
-      `Could not reach ${def.name}. Check the network and retry.`,
+      `Could not reach ${def.name}${original ? ` (${sanitize(original)})` : ""}. Check the network and retry.`,
       { kind: "network", provider, retryable: true },
     );
   }
@@ -420,7 +420,12 @@ function openAiCompatibleAdapter(credentials: LlmCredentials): LLM {
     maxRetries: 0,
     timeout: 100_000,
     defaultHeaders:
-      def.id === "openrouter" ? { "X-Title": "Northstar" } : undefined,
+      def.id === "openrouter"
+        ? {
+            "HTTP-Referer": "https://northstar.amos-donn.workers.dev",
+            "X-Title": "Northstar",
+          }
+        : undefined,
   });
 
   return {

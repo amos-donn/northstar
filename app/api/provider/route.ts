@@ -49,6 +49,55 @@ export async function POST(request: Request) {
 
   try {
     const started = Date.now();
+
+    // OpenRouter's free models can sit in a queue for longer than a chat probe
+    // tolerates. Its /key endpoint validates the credential immediately and is
+    // the same check the dashboard uses.
+    if (provider === "openrouter") {
+      const response = await fetch("https://openrouter.ai/api/v1/key", {
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "HTTP-Referer": "https://northstar.amos-donn.workers.dev",
+          "X-Title": "Northstar",
+        },
+        signal: AbortSignal.timeout(20_000),
+        cache: "no-store",
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        data?: { label?: string };
+        error?: { message?: string };
+      } | null;
+
+      if (!response.ok) {
+        const detail = payload?.error?.message ?? `HTTP ${response.status}`;
+        const rejected = response.status === 401 || response.status === 403;
+        return Response.json(
+          {
+            ok: false,
+            kind: rejected ? "auth" : "unknown",
+            error: rejected
+              ? `OpenRouter rejected this API key (${detail}). Open Intelligence settings to check it, or create a new key.`
+              : `OpenRouter could not verify this key: ${detail}`,
+          },
+          { headers: { "Cache-Control": "no-store" } },
+        );
+      }
+
+      return Response.json(
+        {
+          ok: true,
+          provider,
+          providerName: def.name,
+          model,
+          latencyMs: Date.now() - started,
+          reply: payload?.data?.label
+            ? `Key verified (${payload.data.label})`
+            : "Key verified with OpenRouter",
+        },
+        { headers: { "Cache-Control": "no-store" } },
+      );
+    }
+
     const llm = getLLM({ provider, apiKey, model });
     const result = await llm.complete({
       system: "You are a connectivity probe for Northstar. Answer briefly.",
@@ -57,7 +106,7 @@ export async function POST(request: Request) {
       ],
       maxTokens: 24,
       temperature: 0,
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(75_000),
     });
 
     return Response.json(
