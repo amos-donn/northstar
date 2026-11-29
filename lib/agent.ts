@@ -23,7 +23,7 @@ import {
 import type { ProviderId } from "./providers";
 import { hardenSiteLinks, installMap, renderGoogleMap } from "./site-html";
 import { measureSite } from "./measure";
-import { auditPages, autoFixHtml } from "./guardrails";
+import { auditPages, autoFixHtml, buildClaimLedger } from "./guardrails";
 import { reviewPlatformsFor, reviewProfileTargets } from "./reviews";
 import {
   getSeason,
@@ -2117,6 +2117,20 @@ Return only the page blocks. No markdown fences, no commentary.`;
         `Quality checks found ${quality.failed} blocking accessibility or structure issue${
           quality.failed === 1 ? "" : "s"
         } across the generated pages. Review the checklist before publishing.`,
+      );
+    }
+
+    const claims = buildClaimLedger(pages, {
+      input: this.input,
+      siteText: this.siteText,
+      digest: this.digest(20_000) || this.checkpointDigest,
+    });
+    quality.claims = claims;
+    if (claims.unverified) {
+      this.warn(
+        `Fact check could not match ${claims.unverified} claim${
+          claims.unverified === 1 ? "" : "s"
+        } on the generated pages to the saved site text or research. Review the claim ledger before publishing.`,
       );
     }
     this.log(

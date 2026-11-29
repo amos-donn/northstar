@@ -7,7 +7,12 @@ import {
   ShieldCheck,
   TriangleAlert,
 } from "lucide-react";
-import type { QualityReport, QualityStatus } from "@/lib/types";
+import type {
+  ClaimKind,
+  ClaimRecord,
+  QualityReport,
+  QualityStatus,
+} from "@/lib/types";
 import { cn } from "@/lib/ui-utils";
 
 const STATUS_META: Record<
@@ -31,6 +36,46 @@ const STATUS_META: Record<
   },
 };
 
+const CLAIM_LABEL: Record<ClaimKind, string> = {
+  phone: "Phone",
+  email: "Email",
+  address: "Address",
+  hours: "Hours",
+  review: "Review",
+  service: "Service",
+};
+
+function ClaimRow({ claim }: { claim: ClaimRecord }) {
+  const verified = claim.status === "verified";
+  const Icon = verified ? Check : TriangleAlert;
+  return (
+    <li className="flex items-start gap-2">
+      <Icon
+        className={cn(
+          "mt-[2px] h-3 w-3 shrink-0",
+          verified ? "text-[#4ADE80]" : "text-[#FCD34D]",
+        )}
+        aria-hidden
+      />
+      <div className="min-w-0">
+        <div className="flex flex-wrap items-baseline gap-x-1.5 gap-y-1">
+          <span className="rounded-[3px] border border-white/[0.08] bg-white/[0.03] px-1 py-0.5 font-mono text-[8.5px] uppercase tracking-[0.08em] text-[#71717A]">
+            {CLAIM_LABEL[claim.kind]}
+          </span>
+          <span className="break-words text-[10.5px] leading-snug text-[#D4D4D8]">
+            {claim.text}
+          </span>
+        </div>
+        <p className="mt-0.5 text-[9.5px] leading-relaxed text-[#71717A]">
+          {verified
+            ? `Matched in ${claim.source ?? "the saved evidence"}.`
+            : claim.note ?? "Not found in the saved site text or research."}
+        </p>
+      </div>
+    </li>
+  );
+}
+
 export function QualityPanel({ quality }: { quality?: QualityReport | null }) {
   const [selected, setSelected] = useState(0);
 
@@ -51,7 +96,9 @@ export function QualityPanel({ quality }: { quality?: QualityReport | null }) {
           <p className="text-[12px] leading-relaxed text-[#71717A]">
             Every generated page runs through deterministic checks for landmarks,
             headings, accessible names, contrast, alt text, form labels and safe
-            links. The report appears here after the site build.
+            links. A claim ledger also checks phone numbers, emails, addresses,
+            hours, review quotes and service names against the saved evidence.
+            The report appears here after the site build.
           </p>
         </div>
       </section>
@@ -63,6 +110,18 @@ export function QualityPanel({ quality }: { quality?: QualityReport | null }) {
   const warned = page.checks.filter((check) => check.status === "warn");
   const passed = page.checks.filter((check) => check.status === "pass");
   const clean = failed.length === 0 && warned.length === 0;
+  const ledger =
+    quality.claims?.pages.find((item) => item.filename === page.filename) ?? null;
+  const pageClaims = ledger?.claims ?? [];
+  const unverifiedClaims = pageClaims.filter(
+    (claim) => claim.status === "unverified",
+  );
+  const verifiedClaims = pageClaims.filter(
+    (claim) => claim.status === "verified",
+  );
+  const claimTotal = quality.claims
+    ? quality.claims.verified + quality.claims.unverified
+    : 0;
 
   return (
     <section className="panel overflow-hidden" aria-label="Quality guardrails">
@@ -76,9 +135,21 @@ export function QualityPanel({ quality }: { quality?: QualityReport | null }) {
             Deterministic
           </span>
         </div>
-        <span className="font-mono text-[9.5px] text-[#52525B]">
-          {quality.passed} pass · {quality.warnings} warn · {quality.failed} fail
-        </span>
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-[9.5px] text-[#52525B]">
+          <span>
+            {quality.passed} pass · {quality.warnings} warn · {quality.failed} fail
+          </span>
+          {claimTotal ? (
+            <span
+              className={
+                quality.claims!.unverified ? "text-[#FCA5A5]" : "text-[#86EFAC]"
+              }
+            >
+              {quality.claims!.verified} matched · {quality.claims!.unverified}{" "}
+              unverified
+            </span>
+          ) : null}
+        </div>
       </div>
 
       {quality.pages.length > 1 ? (
@@ -123,6 +194,80 @@ export function QualityPanel({ quality }: { quality?: QualityReport | null }) {
             >
               {clean ? "Clean" : failed.length ? `${failed.length} failed` : `${warned.length} warnings`}
             </span>
+          </div>
+
+          <div className="mt-3 rounded-[8px] border border-white/[0.07] bg-[#0B0B0D] p-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-medium text-[#D4D4D8]">
+                Facts on this page
+              </p>
+              <span
+                className={cn(
+                  "rounded-full border px-2 py-0.5 text-[9px] font-medium",
+                  pageClaims.length === 0
+                    ? "border-white/[0.09] bg-white/[0.03] text-[#71717A]"
+                    : unverifiedClaims.length
+                      ? STATUS_META.warn.badge
+                      : STATUS_META.pass.badge,
+                )}
+              >
+                {pageClaims.length === 0
+                  ? "Nothing to check"
+                  : unverifiedClaims.length
+                    ? `${unverifiedClaims.length} unverified`
+                    : `${verifiedClaims.length} matched`}
+              </span>
+            </div>
+
+            {pageClaims.length === 0 ? (
+              <p className="mt-1.5 text-[10px] leading-relaxed text-[#52525B]">
+                No checkable phone, email, address, hours, review or service
+                claim was found on this page.
+              </p>
+            ) : (
+              <>
+                {unverifiedClaims.length ? (
+                  <ul className="mt-2 space-y-2">
+                    {unverifiedClaims.map((claim) => (
+                      <ClaimRow
+                        key={`${claim.kind}:${claim.text}`}
+                        claim={claim}
+                      />
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="mt-1.5 text-[10px] leading-relaxed text-[#86EFAC]">
+                    Every extracted fact on this page matched the saved evidence.
+                  </p>
+                )}
+
+                {verifiedClaims.length ? (
+                  <details className="group mt-2 border-t border-white/[0.06] pt-2">
+                    <summary className="cursor-pointer list-none text-[9.5px] text-[#71717A] marker:hidden hover:text-[#A1A1AA]">
+                      {verifiedClaims.length} matched fact
+                      {verifiedClaims.length === 1 ? "" : "s"}
+                      <span className="ml-1 inline-block transition-transform group-open:rotate-180">
+                        ▾
+                      </span>
+                    </summary>
+                    <ul className="mt-1.5 space-y-1.5">
+                      {verifiedClaims.map((claim) => (
+                        <ClaimRow
+                          key={`${claim.kind}:${claim.text}`}
+                          claim={claim}
+                        />
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+              </>
+            )}
+
+            <p className="mt-2 border-t border-white/[0.06] pt-2 text-[9px] leading-relaxed text-[#3F3F46]">
+              Matched in code against the old site text, the public evidence saved
+              for this run, and the owner&apos;s input. A missing match means the
+              fact was not in this run&apos;s evidence, not that it is false.
+            </p>
           </div>
 
           <ul className="mt-2 divide-y divide-white/[0.05]">
@@ -203,7 +348,8 @@ export function QualityPanel({ quality }: { quality?: QualityReport | null }) {
           )}
           <p className="mt-3 border-t border-white/[0.06] pt-2.5 text-[9.5px] leading-relaxed text-[#3F3F46]">
             Checks run on the final HTML in code, not by the model. Contrast is
-            computed from the page&apos;s own CSS variables.
+            computed from the page&apos;s own CSS variables, and claims are matched
+            against the same saved evidence the writer received.
           </p>
         </div>
       </div>

@@ -1,4 +1,9 @@
 import type {
+  AuditInput,
+  ClaimKind,
+  ClaimLedger,
+  ClaimRecord,
+  PageClaimLedger,
   PageQuality,
   QualityCheck,
   QualityReport,
@@ -358,4 +363,758 @@ export function auditPages(pages: SitePage[]): QualityReport {
     }
   }
   return { pages: audited, passed, warnings, failed };
+}
+
+/* ── Factual claim ledger ─────────────────────────────────────────────────── */
+
+/**
+ * The ledger is deliberately conservative. It extracts the facts a generated
+ * page can get wrong in a costly way, then looks for each one in the same raw
+ * evidence the writer was given. A missing match is reported as unverified,
+ * never as proof that the claim is false.
+ */
+
+export interface ClaimEvidence {
+  input: Pick<AuditInput, "businessName" | "town" | "websiteUrl">;
+  siteText?: string;
+  digest?: string;
+}
+
+const SOURCE_OLD_SITE = "Old site";
+const SOURCE_PUBLIC_EVIDENCE = "Public evidence";
+const SOURCE_OWNER_INPUT = "Owner input";
+
+interface ClaimCorpus {
+  input: string;
+  oldSite: string;
+  publicEvidence: string;
+  oldSiteLower: string;
+  publicEvidenceLower: string;
+  oldSiteKey: string;
+  publicEvidenceKey: string;
+  inputKey: string;
+  oldSiteLines: string[];
+  publicEvidenceLines: string[];
+  oldSiteDigits: string;
+  publicEvidenceDigits: string;
+  oldSiteAddressTokens: Set<string>;
+  publicEvidenceAddressTokens: Set<string>;
+  inputAddressTokens: Set<string>;
+  oldSiteContentTokens: Set<string>;
+  publicEvidenceContentTokens: Set<string>;
+  inputContentTokens: Set<string>;
+}
+
+const NAMED_ENTITIES: Record<string, string> = {
+  amp: "&",
+  lt: "<",
+  gt: ">",
+  quot: '"',
+  apos: "'",
+  nbsp: " ",
+};
+
+function decodeEntities(value: string): string {
+  return value.replace(
+    /&(#x?[0-9a-f]+|[a-z]+);/gi,
+    (match, body: string) => {
+      if (body.startsWith("#")) {
+        const hex = body[1]?.toLowerCase() === "x";
+        const code = Number.parseInt(body.slice(hex ? 2 : 1), hex ? 16 : 10);
+        if (!Number.isFinite(code) || code < 0 || code > 0x10ffff) return match;
+        try {
+          return String.fromCodePoint(code);
+        } catch {
+          return match;
+        }
+      }
+      return NAMED_ENTITIES[body.toLowerCase()] ?? match;
+    },
+  );
+}
+
+function claimText(value: string): string {
+  return decodeEntities(value)
+    .replace(/[‘’‚‛]/g, "'")
+    .replace(/[“”„‟]/g, '"')
+    .replace(/[–—]/g, "-")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function matchText(value: string): string {
+  return claimText(value).toLowerCase().replace(/\s+/g, " ").trim();
+}
+
+function quoteKey(value: string): string {
+  return matchText(value)
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function visibleLines(html: string): string[] {
+  const text = html
+    .replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ")
+    .replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ")
+    .replace(/<noscript\b[^>]*>[\s\S]*?<\/noscript>/gi, " ")
+    .replace(/<template\b[^>]*>[\s\S]*?<\/template>/gi, " ")
+    .replace(/<svg\b[^>]*>[\s\S]*?<\/svg>/gi, " ")
+    .replace(/<head\b[^>]*>[\s\S]*?<\/head>/gi, " ")
+    .replace(/<!--[\s\S]*?-->/g, " ")
+    .replace(
+      /<\/(?:p|li|div|section|article|main|header|footer|aside|h[1-6]|tr|td|th|address|blockquote|figure|figcaption|dd|dt|ul|ol|dl)>/gi,
+      "\n",
+    )
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<[^>]+>/g, " ");
+  return decodeEntities(text)
+    .split(/\n+/)
+    .map((line) => line.replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+function evidenceLines(value?: string): string[] {
+  if (!value) return [];
+  return decodeEntities(value)
+    .replace(/\r/g, "")
+    .split(/\n+/)
+    .map((line) => line.replace(/[#*_>`]+/g, " ").replace(/\s+/g, " ").trim())
+    .filter(Boolean);
+}
+
+function digitString(value: string): string {
+  return value.replace(/\D/g, "");
+}
+
+function stripContact(value: string): string {
+  return value
+    .replace(/\(?\b\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g, " ")
+    .replace(/\S+@\S+\.\S+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function buildCorpus(evidence: ClaimEvidence): ClaimCorpus {
+  const oldSite = evidence.siteText ?? "";
+  const publicEvidence = evidence.digest ?? "";
+  const input = [
+    evidence.input.businessName,
+    evidence.input.town,
+    evidence.input.websiteUrl ?? "",
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  return {
+    input,
+    oldSite,
+    publicEvidence,
+    oldSiteLower: oldSite.toLowerCase(),
+    publicEvidenceLower: publicEvidence.toLowerCase(),
+    oldSiteKey: quoteKey(oldSite),
+    publicEvidenceKey: quoteKey(publicEvidence),
+    inputKey: quoteKey(input),
+    oldSiteLines: evidenceLines(oldSite),
+    publicEvidenceLines: evidenceLines(publicEvidence),
+    oldSiteDigits: digitString(oldSite),
+    publicEvidenceDigits: digitString(publicEvidence),
+    oldSiteAddressTokens: new Set(addressTokens(oldSite)),
+    publicEvidenceAddressTokens: new Set(addressTokens(publicEvidence)),
+    inputAddressTokens: new Set(addressTokens(input)),
+    oldSiteContentTokens: new Set(contentTokens(oldSite)),
+    publicEvidenceContentTokens: new Set(contentTokens(publicEvidence)),
+    inputContentTokens: new Set(contentTokens(input)),
+  };
+}
+
+function makeClaim(
+  kind: ClaimKind,
+  text: string,
+  source: string | null,
+  note?: string,
+): ClaimRecord {
+  return {
+    kind,
+    text: claimText(text),
+    status: source ? "verified" : "unverified",
+    ...(source ? { source } : {}),
+    ...(!source && note ? { note } : {}),
+  };
+}
+
+/* Phone numbers */
+
+function formatPhone(digits: string): string {
+  return `(${digits.slice(0, 3)}) ${digits.slice(3, 6)}-${digits.slice(6)}`;
+}
+
+function nationalDigits(value: string): string {
+  const digits = digitString(value);
+  return digits.length === 11 && digits.startsWith("1") ? digits.slice(1) : digits;
+}
+
+function extractPhones(
+  html: string,
+  text: string,
+): { text: string; digits: string }[] {
+  const candidates: string[] = [];
+  for (const match of html.matchAll(/href\s*=\s*["']tel:([^"']+)["']/gi)) {
+    try {
+      candidates.push(decodeURIComponent(match[1]));
+    } catch {
+      candidates.push(match[1]);
+    }
+  }
+  for (const match of text.match(
+    /(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]?\d{4}\b/g,
+  ) ?? []) {
+    candidates.push(match);
+  }
+
+  const seen = new Set<string>();
+  const result: { text: string; digits: string }[] = [];
+  for (const raw of candidates) {
+    const digits = nationalDigits(raw);
+    if (digits.length !== 10 || seen.has(digits)) continue;
+    seen.add(digits);
+    result.push({ text: formatPhone(digits), digits });
+  }
+  return result;
+}
+
+/* Email addresses */
+
+function extractEmails(html: string, text: string): string[] {
+  const candidates: string[] = [];
+  for (const match of html.matchAll(/href\s*=\s*["']mailto:([^"']+)["']/gi)) {
+    let raw = match[1];
+    const query = raw.indexOf("?");
+    if (query !== -1) raw = raw.slice(0, query);
+    try {
+      candidates.push(decodeURIComponent(raw));
+    } catch {
+      candidates.push(raw);
+    }
+  }
+  for (const match of text.match(
+    /\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b/gi,
+  ) ?? []) {
+    candidates.push(match);
+  }
+
+  const seen = new Set<string>();
+  for (const raw of candidates) {
+    const email = raw.trim().toLowerCase();
+    if (!/^[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}$/.test(email)) continue;
+    seen.add(email);
+  }
+  return [...seen];
+}
+
+/* Postal addresses */
+
+const STREET_ADDRESS =
+  /\b(?:P\.?O\.?\s+Box\s+\d+|\d{1,6}\s+(?:[NSEW]\.?\s+)?[A-Za-z0-9.'-]+(?:\s+[A-Za-z0-9.'-]+){0,5}\s+(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Route|Rt\.?|Lane|Ln\.?|Drive|Dr\.?|Boulevard|Blvd\.?|Highway|Hwy\.?|Way|Court|Ct\.?|Place|Pl\.?|Square|Sq\.?|Pike|Turnpike)\b)/i;
+
+const STREET_SYNONYMS: Record<string, string> = {
+  st: "street",
+  str: "street",
+  ave: "avenue",
+  av: "avenue",
+  rd: "road",
+  blvd: "boulevard",
+  dr: "drive",
+  ln: "lane",
+  ct: "court",
+  pl: "place",
+  sq: "square",
+  hwy: "highway",
+  rt: "route",
+  rte: "route",
+  pkwy: "parkway",
+  ter: "terrace",
+  cir: "circle",
+  n: "north",
+  s: "south",
+  e: "east",
+  w: "west",
+};
+
+const ADDRESS_TOKEN_STOP = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "usa",
+  "vermont",
+]);
+
+function looksLikeAddress(value: string): boolean {
+  return STREET_ADDRESS.test(value);
+}
+
+function addressTokens(value: string): string[] {
+  return matchText(value)
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(/\s+/)
+    .map((token) => STREET_SYNONYMS[token] ?? token)
+    .filter(Boolean);
+}
+
+function extractAddresses(html: string, lines: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const push = (raw: string) => {
+    const text = claimText(stripContact(raw)).slice(0, 200);
+    if (!looksLikeAddress(text)) return;
+    const key = quoteKey(text);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    result.push(text);
+  };
+
+  for (const match of html.matchAll(/<address\b[^>]*>([\s\S]*?)<\/address>/gi)) {
+    const inner = visibleLines(match[1]);
+    if (inner.length) push(inner.join(", "));
+    for (const line of inner) push(line);
+  }
+  for (const line of lines) {
+    if (line.length <= 220) push(line);
+  }
+  return result.slice(0, 4);
+}
+
+function addressMatches(claim: string, tokens: Set<string>): boolean {
+  const claimTokens = addressTokens(claim);
+  const numbers = claimTokens.filter((token) => /^\d+$/.test(token));
+  if (numbers.length && !numbers.every((number) => tokens.has(number))) {
+    return false;
+  }
+  const meaningful = claimTokens.filter(
+    (token) => token.length >= 3 && !ADDRESS_TOKEN_STOP.has(token),
+  );
+  if (!meaningful.length) return false;
+  const matched = meaningful.filter((token) => tokens.has(token)).length;
+  return matched / meaningful.length >= 0.75;
+}
+
+/* Hours */
+
+function dayTokens(value: string): string[] {
+  const found =
+    value.match(/\b(mon(?:day)?|tue(?:sday)?|wed(?:nesday)?|thu(?:rsday)?|fri(?:day)?|sat(?:urday)?|sun(?:day)?)\b/gi) ??
+    [];
+  const result: string[] = [];
+  for (const raw of found) {
+    const token = raw.toLowerCase().slice(0, 3);
+    if (!result.includes(token)) result.push(token);
+  }
+  return result;
+}
+
+function hourNumbers(value: string): number[] {
+  const result: number[] = [];
+  for (const match of value.matchAll(
+    /\b(\d{1,2})(?::\d{2})?\s*(?:a\.?m\.?|p\.?m\.?)?\b/gi,
+  )) {
+    const index = match.index ?? 0;
+    const around = value.slice(
+      Math.max(0, index - 4),
+      Math.min(value.length, index + match[0].length + 4),
+    );
+    if (!/(?::\d{2}|a\.?m|p\.?m|\d\s*[-–—to]\s*\d)/i.test(around)) {
+      continue;
+    }
+    const hour = Number.parseInt(match[1], 10);
+    if (hour >= 0 && hour <= 23 && !result.includes(hour)) result.push(hour);
+  }
+  return result;
+}
+
+function hourClaimSegments(line: string): string[] {
+  const cleaned = stripContact(line);
+  if (
+    !/\b(?:mon|tue|wed|thu|fri|sat|sun)/i.test(cleaned) &&
+    !/\b(?:open daily|open 7 days|open seven days|7 days a week|seven days a week)\b/i.test(
+      cleaned,
+    )
+  ) {
+    return [];
+  }
+  if (!/(?::\d{2}|a\.?m|p\.?m|\d{1,2}\s*[-–—to]\s*\d{1,2})/i.test(cleaned)) {
+    return [];
+  }
+
+  const parts = cleaned
+    .split(/\s*[·|;•]\s*/)
+    .map((part) => part.trim())
+    .filter(Boolean);
+  const candidates = parts.length > 1 ? parts : [cleaned];
+  return candidates.filter(
+    (part) =>
+      (/\b(?:mon|tue|wed|thu|fri|sat|sun)/i.test(part) ||
+        /\b(?:open daily|open 7 days|open seven days|7 days a week|seven days a week)\b/i.test(
+          part,
+        )) &&
+      /(?::\d{2}|a\.?m|p\.?m|\d{1,2}\s*[-–—to]\s*\d{1,2})/i.test(part),
+  );
+}
+
+function extractHours(lines: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const line of lines) {
+    if (line.length > 240) continue;
+    for (const segment of hourClaimSegments(line)) {
+      const text = segment.trim();
+      if (text.length < 5 || text.length > 140) continue;
+      const key = quoteKey(text);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      result.push(text);
+      if (result.length >= 6) return result;
+    }
+  }
+  return result;
+}
+
+function hoursMatch(claim: string, lines: string[]): boolean {
+  const days = dayTokens(claim);
+  const hours = hourNumbers(claim);
+  if (!hours.length) return false;
+
+  const matchesLine = (line: string) => {
+    const lineHours = new Set(hourNumbers(line));
+    const matched = hours.filter((hour) => lineHours.has(hour)).length;
+    if (matched / hours.length < 0.8) return false;
+    if (days.length) {
+      const lineDays = new Set(dayTokens(line));
+      return days.every((day) => lineDays.has(day));
+    }
+    return (
+      /\b(?:open daily|open 7 days|open seven days|7 days a week|seven days a week|daily)\b/i.test(
+        line,
+      ) ||
+      ["sun", "mon", "tue", "wed", "thu", "fri", "sat"].every((day) =>
+        dayTokens(line).includes(day),
+      )
+    );
+  };
+
+  return lines.some(matchesLine);
+}
+
+/* Review quotes */
+
+function reviewMatches(quote: string, evidenceKey: string): boolean {
+  const key = quoteKey(quote);
+  return key.length >= 20 && evidenceKey.includes(key);
+}
+
+function extractReviews(html: string, lines: string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const push = (raw: string) => {
+    const text = claimText(raw);
+    if (text.length < 25 || text.length > 400) return;
+    if (text.split(/\s+/).length < 5) return;
+    const key = quoteKey(text);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    result.push(text);
+  };
+  const pushBlock = (raw: string) => {
+    const quoted = raw.match(/[“"]([^”"]{25,400})[”"]/);
+    push(quoted ? quoted[1] : raw);
+  };
+
+  for (const match of html.matchAll(/<blockquote\b[^>]*>([\s\S]*?)<\/blockquote>/gi)) {
+    pushBlock(match[1].replace(/<[^>]+>/g, " "));
+  }
+  for (const match of html.matchAll(/<q\b[^>]*>([\s\S]*?)<\/q>/gi)) {
+    push(match[1].replace(/<[^>]+>/g, " "));
+  }
+  for (const match of html.matchAll(
+    /<(?:section|div|article|figure|aside)\b[^>]*(?:class|id)\s*=\s*["'][^"']*(?:review|testimonial|quote|proof|praise)[^"']*["'][^>]*>([\s\S]*?)<\/(?:section|div|article|figure|aside)>/gi,
+  )) {
+    for (const quote of match[1].matchAll(/[“"]([^”"]{25,400})[”"]/g)) {
+      push(quote[1]);
+    }
+  }
+  for (const line of lines) {
+    for (const quote of line.matchAll(/[“"]([^”"]{30,400})[”"]/g)) {
+      push(quote[1]);
+    }
+  }
+  return result.slice(0, 4);
+}
+
+/* Service and offering names */
+
+const SERVICE_HEADING =
+  /\b(?:services?|what we do|what we offer|offerings?|menu|products?|treatments?|rooms?|practice areas?|specialties|our work)\b/i;
+
+const SERVICE_STOP =
+  /^(?:services?|what we do|what we offer|offerings?|menu|products?|treatments?|rooms?|our work|learn more|read more|view|see|call|visit|contact|about|hours|home|book|reserve|order|shop|directions|get directions|back to top|skip to content|close|open menu|our story|meet the team|visit us|find us|get in touch|contact us|reviews?|what customers say|our location|plan your visit|see the menu|view menu|order online)$/i;
+
+const SERVICE_STOP_WORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "with",
+  "our",
+  "your",
+  "you",
+  "are",
+  "from",
+  "that",
+  "this",
+  "all",
+  "new",
+  "local",
+  "small",
+  "business",
+  "service",
+  "services",
+]);
+
+function singularize(token: string): string {
+  if (token.length <= 3) return token;
+  if (token.endsWith("ies") && token.length > 4) {
+    return `${token.slice(0, -3)}y`;
+  }
+  if (/(?:ses|xes|zes|ches|shes)$/.test(token)) return token.slice(0, -2);
+  if (token.endsWith("s") && !token.endsWith("ss")) return token.slice(0, -1);
+  return token;
+}
+
+function contentTokens(value: string): string[] {
+  return matchText(value)
+    .replace(/[^a-z0-9]+/g, " ")
+    .split(/\s+/)
+    .map(singularize)
+    .filter((token) => token.length >= 3 && !SERVICE_STOP_WORDS.has(token));
+}
+
+function serviceMatches(
+  claim: string,
+  tokens: Set<string>,
+  evidenceKey: string,
+): boolean {
+  const key = quoteKey(claim);
+  if (key && evidenceKey.includes(key)) return true;
+  const claimTokens = contentTokens(claim);
+  if (!claimTokens.length) return false;
+  const matched = claimTokens.filter((token) => tokens.has(token)).length;
+  if (claimTokens.length === 1) return matched === 1;
+  return matched >= Math.max(2, Math.ceil(claimTokens.length * 0.7));
+}
+
+function extractServices(html: string): string[] {
+  const headings = [...html.matchAll(/<h[2-4]\b[^>]*>([\s\S]*?)<\/h[2-4]>/gi)].map(
+    (match) => ({
+      end: (match.index ?? 0) + match[0].length,
+      text: claimText(match[1].replace(/<[^>]+>/g, " ")),
+    }),
+  );
+  const heading = headings.find((item) => SERVICE_HEADING.test(item.text));
+  if (!heading) return [];
+
+  const sectionHtml = html.slice(heading.end, heading.end + 6000);
+  const seen = new Set<string>();
+  const result: string[] = [];
+  const push = (raw: string) => {
+    const text = claimText(raw.replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim();
+    if (text.length < 3 || text.length > 80) return;
+    if (text.split(/\s+/).length > 12) return;
+    if (SERVICE_STOP.test(text)) return;
+    if (/[.!?]$/.test(text)) return;
+    const key = quoteKey(text);
+    if (!key || seen.has(key)) return;
+    seen.add(key);
+    result.push(text);
+  };
+
+  for (const match of sectionHtml.matchAll(
+    /<(h[2-4]|li|dt)\b[^>]*>([\s\S]*?)<\/\1>/gi,
+  )) {
+    push(match[2]);
+    if (result.length >= 8) break;
+  }
+  if (result.length < 8) {
+    for (const match of sectionHtml.matchAll(
+      /<(p|span|div)\b[^>]*(?:class|id)\s*=\s*["'][^"']*(?:service|offering|product|menu|item|card)[^"']*["'][^>]*>([\s\S]*?)<\/\1>/gi,
+    )) {
+      push(match[2]);
+      if (result.length >= 8) break;
+    }
+  }
+  return result;
+}
+
+/* Ledger */
+
+function extractClaims(html: string, corpus: ClaimCorpus): ClaimRecord[] {
+  const lines = visibleLines(html);
+  const text = lines.join(" ");
+  const claims: ClaimRecord[] = [];
+  const seen = new Set<string>();
+  const add = (record: ClaimRecord) => {
+    const key = `${record.kind}:${quoteKey(record.text)}`;
+    if (key === `${record.kind}:` || seen.has(key)) return;
+    seen.add(key);
+    claims.push(record);
+  };
+
+  for (const phone of extractPhones(html, text)) {
+    const source = corpus.oldSiteDigits.includes(phone.digits)
+      ? SOURCE_OLD_SITE
+      : corpus.publicEvidenceDigits.includes(phone.digits)
+        ? SOURCE_PUBLIC_EVIDENCE
+        : null;
+    add(
+      makeClaim(
+        "phone",
+        phone.text,
+        source,
+        "No matching phone number was found in the saved site text or research.",
+      ),
+    );
+  }
+
+  for (const email of extractEmails(html, text)) {
+    const source = corpus.oldSiteLower.includes(email)
+      ? SOURCE_OLD_SITE
+      : corpus.publicEvidenceLower.includes(email)
+        ? SOURCE_PUBLIC_EVIDENCE
+        : null;
+    add(
+      makeClaim(
+        "email",
+        email,
+        source,
+        "No matching email address was found in the saved site text or research.",
+      ),
+    );
+  }
+
+  for (const address of extractAddresses(html, lines)) {
+    const source = addressMatches(address, corpus.oldSiteAddressTokens)
+      ? SOURCE_OLD_SITE
+      : addressMatches(address, corpus.publicEvidenceAddressTokens)
+        ? SOURCE_PUBLIC_EVIDENCE
+        : addressMatches(address, corpus.inputAddressTokens)
+          ? SOURCE_OWNER_INPUT
+          : null;
+    add(
+      makeClaim(
+        "address",
+        address,
+        source,
+        "No matching address was found in the saved site text or research.",
+      ),
+    );
+  }
+
+  for (const hours of extractHours(lines)) {
+    const source = hoursMatch(hours, corpus.oldSiteLines)
+      ? SOURCE_OLD_SITE
+      : hoursMatch(hours, corpus.publicEvidenceLines)
+        ? SOURCE_PUBLIC_EVIDENCE
+        : null;
+    add(
+      makeClaim(
+        "hours",
+        hours,
+        source,
+        "These hours were not found in the saved site text or research; confirm them before publishing.",
+      ),
+    );
+  }
+
+  for (const quote of extractReviews(html, lines)) {
+    const source = reviewMatches(quote, corpus.oldSiteKey)
+      ? SOURCE_OLD_SITE
+      : reviewMatches(quote, corpus.publicEvidenceKey)
+        ? SOURCE_PUBLIC_EVIDENCE
+        : null;
+    add(
+      makeClaim(
+        "review",
+        quote,
+        source,
+        "Exact quote not found in the saved site text or research. Remove it or use the verified wording.",
+      ),
+    );
+  }
+
+  for (const service of extractServices(html)) {
+    const source = serviceMatches(
+      service,
+      corpus.oldSiteContentTokens,
+      corpus.oldSiteKey,
+    )
+      ? SOURCE_OLD_SITE
+      : serviceMatches(
+            service,
+            corpus.publicEvidenceContentTokens,
+            corpus.publicEvidenceKey,
+          )
+        ? SOURCE_PUBLIC_EVIDENCE
+        : serviceMatches(service, corpus.inputContentTokens, corpus.inputKey)
+          ? SOURCE_OWNER_INPUT
+          : null;
+    add(
+      makeClaim(
+        "service",
+        service,
+        source,
+        "Service name was not found in the saved site text or research; confirm it is a real offering.",
+      ),
+    );
+  }
+
+  const kindOrder: ClaimKind[] = [
+    "phone",
+    "email",
+    "address",
+    "hours",
+    "review",
+    "service",
+  ];
+  return claims
+    .sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind))
+    .slice(0, 24);
+}
+
+export function buildClaimLedger(
+  pages: SitePage[],
+  evidence: ClaimEvidence,
+): ClaimLedger {
+  const corpus = buildCorpus(evidence);
+  const pageLedgers: PageClaimLedger[] = pages.map((page) => {
+    const claims = extractClaims(page.html, corpus);
+    return {
+      filename: page.filename,
+      label: page.label,
+      claims,
+      verified: claims.filter((claim) => claim.status === "verified").length,
+      unverified: claims.filter((claim) => claim.status === "unverified").length,
+    };
+  });
+
+  const unique = new Map<string, ClaimRecord>();
+  for (const page of pageLedgers) {
+    for (const claim of page.claims) {
+      const key = `${claim.kind}:${quoteKey(claim.text)}`;
+      if (!unique.has(key)) unique.set(key, claim);
+    }
+  }
+  const all = [...unique.values()];
+  return {
+    pages: pageLedgers,
+    verified: all.filter((claim) => claim.status === "verified").length,
+    unverified: all.filter((claim) => claim.status === "unverified").length,
+  };
 }

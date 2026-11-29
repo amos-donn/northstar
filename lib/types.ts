@@ -153,11 +153,44 @@ export interface PageQuality {
   fixes: string[];
 }
 
+export type ClaimKind =
+  | "phone"
+  | "email"
+  | "address"
+  | "hours"
+  | "review"
+  | "service";
+
+export type ClaimStatus = "verified" | "unverified";
+
+export interface ClaimRecord {
+  kind: ClaimKind;
+  text: string;
+  status: ClaimStatus;
+  source?: string;
+  note?: string;
+}
+
+export interface PageClaimLedger {
+  filename: string;
+  label: string;
+  claims: ClaimRecord[];
+  verified: number;
+  unverified: number;
+}
+
+export interface ClaimLedger {
+  pages: PageClaimLedger[];
+  verified: number;
+  unverified: number;
+}
+
 export interface QualityReport {
   pages: PageQuality[];
   passed: number;
   warnings: number;
   failed: number;
+  claims?: ClaimLedger;
 }
 
 export interface AuditResult {

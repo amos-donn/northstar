@@ -40,6 +40,8 @@ A saved audit also exposes **Retry synthesis** and **Retry website** when a run 
 
 **Quality guardrails.** Every generated page is scanned deterministically: doctype and closing tag, `lang`, mobile viewport, title, exactly one H1, image alt text and layout stability, accessible link and button names, form labels, external-link `noopener`, dead `href="#"` links, reduced-motion fallback, meta description, canonical, and text contrast when ink/paper CSS variables exist. Safe fixes are applied automatically — adding a missing language or viewport, lazy-loading images below the first, and adding `rel="noopener noreferrer"`. The workspace shows passes, warnings, failures, and the fixes that were applied per page.
 
+**Factual claim ledger.** After the site is built, every page is re-read in code for phone numbers, email addresses, street addresses, opening hours, quoted reviews, and the service or offering names under a services, menu, products, rooms or practice-area heading. Each claim is matched against the old site text, the public evidence saved for the run, and the owner's input. The workspace lists anything that could not be found as unverified before publishing. A missing match means the fact was not in this run's evidence, not that it is false.
+
 ## Bring your own key
 
 Northstar does not ship a provider key and never stores one server-side. Open **Intelligence settings** (the provider chip in the header, or during onboarding) and choose one of five providers:
@@ -151,7 +153,7 @@ lib/
   audit-store.ts              D1 schema, CRUD, checkpoints, page rows
   agent.ts                    phased orchestration, prompts, playbooks, fallbacks
   measure.ts                  PageSpeed, homepage, headers, DNS, link sampling
-  guardrails.ts               deterministic checks and safe HTML fixes
+  guardrails.ts               deterministic checks, safe HTML fixes, claim ledger
   playbooks.ts                seven verticals and six Vermont seasons
   reviews.ts                  review-platform matrix and profile-page selection
   estimate.ts                 pre-run token/time/page estimate
