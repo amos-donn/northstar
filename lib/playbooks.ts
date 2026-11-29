@@ -5,6 +5,8 @@ export interface VerticalPlaybook {
   label: string;
   short: string;
   blurb: string;
+  /** The one job the phone layout must get right for this trade. */
+  mobileFocus: string;
   /** What the audit should look for beyond the generic checklist. */
   auditFocus: string[];
   /** Sections a replacement site should normally contain. */
@@ -28,6 +30,8 @@ export const VERTICALS: VerticalPlaybook[] = [
     label: "Restaurant or café",
     short: "Food & drink",
     blurb: "Menus, hours, reservations, and the reason to walk in tonight.",
+    mobileFocus:
+      "On a phone, today's hours, the menu and a tap-to-call or reservation action must be in the first screen. The menu must be readable without pinch-zoom or opening a PDF.",
     auditFocus: [
       "Menu is readable on a phone, with current prices and dietary notes",
       "Today's hours and holiday closures are easy to find",
@@ -47,7 +51,7 @@ export const VERTICALS: VerticalPlaybook[] = [
       { filename: "visit.html", label: "Visit" },
     ],
     pageGuidance:
-      "The menu page must use verified dishes and prices only; if prices are unavailable, list dishes without inventing numbers. The visit page carries hours, address, parking and directions.",
+      "The menu page must use verified dishes and prices only; if prices are unavailable, list dishes without inventing numbers. Group the menu into short sections with readable prices and dietary notes only when verified; never make a PDF the only menu. The visit page carries hours, address, parking and directions. On a phone, keep the menu, hours and reservation or call action within one tap of the top.",
     photoTip: "One wide shot of the room, one signature plate, one detail that feels like the place.",
   },
   {
@@ -55,6 +59,8 @@ export const VERTICALS: VerticalPlaybook[] = [
     label: "Inn or lodging",
     short: "Stay",
     blurb: "Rooms, booking, and the practical details that turn a browse into a stay.",
+    mobileFocus:
+      "On a phone, the direct booking or call action, check-in details and room types should be reachable in the first two screens. Room cards stack and never force a wide table.",
     auditFocus: [
       "Booking path and direct-booking phone number are visible",
       "Room types and rates are described without stale or invented prices",
@@ -74,7 +80,7 @@ export const VERTICALS: VerticalPlaybook[] = [
       { filename: "stay.html", label: "Stay" },
     ],
     pageGuidance:
-      "The rooms page describes room types without inventing rates. The stay page carries check-in, parking, accessibility, house rules and directions that appear in the evidence.",
+      "The rooms page describes room types without inventing rates. The stay page carries check-in, parking, accessibility, house rules and directions that appear in the evidence. On a phone, stack room cards and put the booking or call action before the room list.",
     photoTip: "A room made up for guests, the common room, and one view or exterior that sets the scene.",
   },
   {
@@ -82,6 +88,8 @@ export const VERTICALS: VerticalPlaybook[] = [
     label: "Retail or shop",
     short: "Shop",
     blurb: "What is on the shelf, when the door is open, and why the trip is worth it.",
+    mobileFocus:
+      "On a phone, hours, address and the main category or in-store service must be one tap away. Do not hide visit details behind a desktop-only nav.",
     auditFocus: [
       "Core product categories and specialties are named",
       "Hours and holiday closures are consistent across the site and Google",
@@ -101,7 +109,7 @@ export const VERTICALS: VerticalPlaybook[] = [
       { filename: "visit.html", label: "Visit" },
     ],
     pageGuidance:
-      "The shop page groups real categories and in-store services; never invent inventory, brands or prices. The visit page carries hours, address, parking and directions.",
+      "The shop page groups real categories and in-store services; never invent inventory, brands or prices. The visit page carries hours, address, parking and directions. On a phone, categories become a tap-friendly stacked list and the visit block stays near the top.",
     photoTip: "The storefront, the shelf people come for, and a person at work if they agree to be shown.",
   },
   {
@@ -109,6 +117,8 @@ export const VERTICALS: VerticalPlaybook[] = [
     label: "Trades or home services",
     short: "Trades",
     blurb: "Service area, response time, and a phone number that works.",
+    mobileFocus:
+      "On a phone, a tap-to-call action and the service area must be visible immediately. The service list and town list stack into one column.",
     auditFocus: [
       "Services and service area are specific, not a generic list",
       "Phone number is tappable and answered during stated hours",
@@ -128,7 +138,7 @@ export const VERTICALS: VerticalPlaybook[] = [
       { filename: "service-area.html", label: "Service area" },
     ],
     pageGuidance:
-      "The services page covers only the work the business says it does. The service-area page lists real towns or counties from the evidence; never invent coverage or response times.",
+      "The services page covers only the work the business says it does. The service-area page lists real towns or counties from the evidence; never invent coverage or response times. On a phone, put the call action and service area above the detailed service copy.",
     photoTip: "A finished job, the crew at work, and the truck or storefront if it is part of the identity.",
   },
   {
@@ -136,6 +146,8 @@ export const VERTICALS: VerticalPlaybook[] = [
     label: "Professional services",
     short: "Professional",
     blurb: "Credibility, a clear process, and an easy first conversation.",
+    mobileFocus:
+      "On a phone, the first screen must name the problem, the practice area and a direct contact path. Contact options are tap targets, not a desktop-only form.",
     auditFocus: [
       "Who the firm serves and what a first engagement looks like",
       "Credentials and specialties are stated without inflated claims",
@@ -155,7 +167,7 @@ export const VERTICALS: VerticalPlaybook[] = [
       { filename: "contact.html", label: "Contact" },
     ],
     pageGuidance:
-      "The services page describes practice areas in plain language. The contact page carries only verified phone, email, address and hours; do not add a form that goes nowhere.",
+      "The services page describes practice areas in plain language. The contact page carries only verified phone, email, address and hours; do not add a form that goes nowhere. On a phone, contact details and response expectations appear before any long biography.",
     photoTip: "A portrait only if supplied, the office or workspace, and a detail that signals the work.",
   },
   {
@@ -163,6 +175,8 @@ export const VERTICALS: VerticalPlaybook[] = [
     label: "Food producer",
     short: "Producer",
     blurb: "Products, shipping, wholesale, and where to find the goods.",
+    mobileFocus:
+      "On a phone, the product line and the where-to-buy or pickup path must be one tap away. Do not bury shipping or wholesale behind a desktop menu.",
     auditFocus: [
       "Product line and sizes are clear, with no invented prices",
       "Shipping, pickup and wholesale paths are separate and obvious",
@@ -182,7 +196,7 @@ export const VERTICALS: VerticalPlaybook[] = [
       { filename: "find-us.html", label: "Find us" },
     ],
     pageGuidance:
-      "The products page lists only real products and sizes. The find-us page carries verified markets, stockists, pickup and shipping details; never invent a retailer.",
+      "The products page lists only real products and sizes. The find-us page carries verified markets, stockists, pickup and shipping details; never invent a retailer. On a phone, product, pickup or shipping and where-to-buy form three stacked blocks with the nearest action first.",
     photoTip: "The product close up, the production space, and the landscape or market stall that locates it.",
   },
   {
@@ -190,6 +204,8 @@ export const VERTICALS: VerticalPlaybook[] = [
     label: "Another local business",
     short: "Local",
     blurb: "A clear, honest page for a business that does not fit a neat category.",
+    mobileFocus:
+      "On a phone, the first screen must say what the business does, where it is and how to contact it. All visit details stack cleanly.",
     auditFocus: [
       "What the business actually does is clear in the first screen",
       "Hours, location and contact path are current",
@@ -208,7 +224,7 @@ export const VERTICALS: VerticalPlaybook[] = [
       { filename: "visit.html", label: "Visit" },
     ],
     pageGuidance:
-      "Use only verified services and facts. The visit page carries hours, address and directions; do not invent a contact form or a booking system.",
+      "Use only verified services and facts. The visit page carries hours, address and directions; do not invent a contact form or a booking system. On a phone, keep the primary action and visit details one tap from the top.",
     photoTip: "The place, the work, and one detail that could only belong to this business.",
   },
 ];
@@ -293,7 +309,8 @@ export function playbookContext(
   return `Vertical playbook — ${v.label}
 What this business needs beyond the generic checklist:
 ${v.auditFocus.map((item) => `- ${item}`).join("\n")}
-Site shape: ${v.siteSections.join("; ")}.
+Homepage shape: ${v.siteSections.join("; ")}.
+Mobile priority: ${v.mobileFocus}
 Second-level pages: ${v.pages.map((page) => `${page.filename} (${page.label})`).join(", ")}.
 Page guidance: ${v.pageGuidance}
 

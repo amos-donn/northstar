@@ -121,6 +121,17 @@ const COPY_RULES = `Copy rules — apply to every sentence you write:
 - Say "is" or "has", not "serves as" or "boasts". Prefer one precise detail over three vague adjectives.
 - A person should be able to read it aloud without sounding like a brochure. If a sentence could describe any business in any town, delete it.`;
 
+const MOBILE_RULES = `Mobile rules — the phone is the primary screen:
+- Build mobile-first at a 360px viewport, then enhance at sm (640px), md (768px) and lg (1024px). Every page must work at 320px with no horizontal scroll, clipped headline, overlapping cards, or essential text below 12px.
+- Include <meta name="viewport" content="width=device-width, initial-scale=1"> on every page.
+- Use fluid type (clamp() or responsive text classes), body copy at least 16px, and natural wrapping for long names, addresses and labels. Never use fixed pixel widths, table layouts, or a desktop canvas scaled down.
+- Start every grid as one column. Only add columns at md or lg. Stack the header, hero actions, hours and address cards, visit block, map and footer.
+- Make every phone action at least 44x44px (for example min-h-[44px]). Phone links use tel:, email uses mailto:, directions use the verified maps link. Never use hover to reveal the only copy of a fact or action.
+- Give the header a real mobile menu below md: aria-expanded, aria-controls, a full-width panel or simple sheet, 44px links, close on link tap, Escape and outside click. Never hide the only navigation or primary action.
+- Use min-h-svh or 100svh rather than 100vh. A sticky mobile call or visit bar is allowed only with a verified phone or address; it must sit above the safe area and must never cover the map, footer, or form fields.
+- Images, maps and embeds use w-full max-w-full with height:auto or a fixed aspect-ratio. Never put essential text on a background image.
+- Check the composition at 320px, 390px, 768px and 1280px. Do not use overflow-x:hidden to mask a broken layout.`;
+
 const EVIDENCE_RULES = `Evidence rules — non-negotiable:
 - Use ONLY public business information: marketing, storefront details, published services and prices, public social posts, and public reviews.
 - NEVER seek or record private personal data: home addresses, personal phone numbers or emails, owners' family details, employee records, customer data, financial statements, tax records, payroll, or anything behind a login.
@@ -138,8 +149,9 @@ ${COPY_RULES}
 
 You have two tools: web_search and scrape_url. Be efficient, prefer primary sources, and stop calling tools as soon as the phase is answered.`;
 
-const SITE_SYSTEM_PROMPT =
-  "You are Northstar's principal product designer and front-end engineer. You ship complete, accessible, self-contained marketing sites with distinctive visual craft and real content. You output raw HTML only.";
+const SITE_SYSTEM_PROMPT = `You are Northstar's principal product designer and front-end engineer. You ship complete, accessible, self-contained marketing sites with distinctive visual craft and real content. You output raw HTML only.
+
+${MOBILE_RULES}`;
 
 const SYNTH_SYSTEM_PROMPT = `You are Northstar's senior digital strategist. You write decision-ready audits that a busy owner can act on this week. You are specific, unsentimental, and honest about missing evidence. You return only valid JSON that matches the requested schema — no markdown fences, no commentary.
 
@@ -453,16 +465,16 @@ function fallbackSite(audit: AuditResult, map: MapDetails): string {
       "A local business on Main Street, serving neighbors the way it always has.",
   );
   const hours = business.hours
-    ? `<div class="rounded-2xl border border-[#14231C]/10 bg-[#F7F2E7] p-5"><p class="font-mono text-[10px] uppercase tracking-[0.18em] text-[#14231C]/45">Hours</p><p class="mt-2 text-sm leading-relaxed">${escapeHtml(business.hours)}</p></div>`
+    ? `<div class="rounded-2xl border border-[#14231C]/10 bg-[#F7F2E7] p-4 sm:p-5"><p class="font-mono text-[10px] uppercase tracking-[0.18em] text-[#14231C]/45">Hours</p><p class="mt-2 text-[15px] leading-relaxed sm:text-base">${escapeHtml(business.hours)}</p></div>`
     : "";
   const address = business.address
-    ? `<div class="rounded-2xl border border-[#14231C]/10 bg-[#F7F2E7] p-5"><p class="font-mono text-[10px] uppercase tracking-[0.18em] text-[#14231C]/45">Find us</p><p class="mt-2 text-sm leading-relaxed">${escapeHtml(business.address)}</p></div>`
+    ? `<div class="rounded-2xl border border-[#14231C]/10 bg-[#F7F2E7] p-4 sm:p-5"><p class="font-mono text-[10px] uppercase tracking-[0.18em] text-[#14231C]/45">Find us</p><p class="mt-2 text-[15px] leading-relaxed sm:text-base">${escapeHtml(business.address)}</p></div>`
     : "";
   const proof = audit.strengths
     .slice(0, 3)
     .map(
       (strength) =>
-        `<li class="flex gap-3 border-t border-[#14231C]/10 py-4 text-sm leading-relaxed text-[#14231C]/75"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-[#C2603A]"></span>${escapeHtml(strength)}</li>`,
+        `<li class="flex gap-3 border-t border-[#14231C]/10 py-4 text-[15px] leading-relaxed text-[#14231C]/75 sm:text-base"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-[#C2603A]"></span>${escapeHtml(strength)}</li>`,
     )
     .join("");
 
@@ -480,9 +492,9 @@ function fallbackSite(audit: AuditResult, map: MapDetails): string {
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400..700&family=Source+Sans+3:wght@400..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>body{font-family:"Source Sans 3",ui-sans-serif,system-ui,sans-serif}.display{font-family:Archivo,ui-sans-serif,system-ui,sans-serif}.mono{font-family:"Geist Mono",ui-monospace,monospace}</style>
 </head>
-<body class="min-h-screen bg-[#FBF8F1] text-[#14231C] antialiased">
+<body class="min-h-svh bg-[#FBF8F1] text-[#14231C] antialiased">
   <header class="border-b border-[#14231C]/10">
-    <div class="mx-auto flex max-w-5xl items-center justify-between px-5 py-5">
+    <div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-5 sm:py-5">
       <div class="flex items-center gap-3">
         <span class="grid h-9 w-9 place-items-center rounded-full bg-[#14231C] text-[#F7F2E7]"><i data-lucide="hammer" class="h-4 w-4"></i></span>
         <div>
@@ -490,18 +502,18 @@ function fallbackSite(audit: AuditResult, map: MapDetails): string {
           <p class="mono text-[9px] uppercase tracking-[0.18em] text-[#14231C]/45">${town}</p>
         </div>
       </div>
-      <span class="mono text-[9px] uppercase tracking-[0.18em] text-[#14231C]/40">Local · independent</span>
+      <span class="mono hidden text-[9px] uppercase tracking-[0.18em] text-[#14231C]/40 sm:block">Local · independent</span>
     </div>
   </header>
-  <main class="mx-auto max-w-5xl px-5">
-    <section class="grid gap-10 py-16 sm:py-24 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
+  <main class="mx-auto max-w-5xl px-4 sm:px-5">
+    <section class="grid gap-10 py-14 sm:py-24 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
       <div>
         <p class="mono text-[10px] uppercase tracking-[0.26em] text-[#C2603A]">${town} · Vermont</p>
-        <h1 class="display mt-4 text-6xl font-semibold leading-[0.95] tracking-[-0.035em] sm:text-7xl">${name}</h1>
-        <p class="mt-6 max-w-lg text-[15px] leading-relaxed text-[#14231C]/65">${summary}</p>
-        <div class="mt-8 flex flex-wrap gap-3">
-          <a href="#visit" class="rounded-full bg-[#14231C] px-5 py-3 text-sm font-medium text-[#F7F2E7]">Plan a visit</a>
-          <a href="#about" class="rounded-full border border-[#14231C]/20 px-5 py-3 text-sm font-medium">What we do</a>
+        <h1 class="display mt-4 break-words text-[clamp(2.6rem,11vw,4.5rem)] font-semibold leading-[0.95] tracking-[-0.035em]">${name}</h1>
+        <p class="mt-6 max-w-lg text-base leading-relaxed text-[#14231C]/65">${summary}</p>
+        <div class="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
+          <a href="#visit" class="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#14231C] px-5 py-3 text-sm font-medium text-[#F7F2E7] sm:w-auto">Plan a visit</a>
+          <a href="#about" class="inline-flex min-h-[44px] w-full items-center justify-center rounded-full border border-[#14231C]/20 px-5 py-3 text-sm font-medium sm:w-auto">What we do</a>
         </div>
       </div>
       <div class="grid gap-3 sm:grid-cols-2">
@@ -523,12 +535,12 @@ function fallbackSite(audit: AuditResult, map: MapDetails): string {
       </div>
     </section>
     <section id="visit" class="border-t border-[#14231C]/10 py-14">
-      <div class="rounded-3xl bg-[#14231C] px-7 py-10 text-[#F7F2E7] sm:px-10">
+      <div class="rounded-3xl bg-[#14231C] px-5 py-8 text-[#F7F2E7] sm:px-10 sm:py-10">
         <div class="flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
           <div>
             <p class="mono text-[10px] uppercase tracking-[0.22em] text-[#C9995A]">Come by</p>
             <h2 class="display mt-3 text-4xl font-semibold leading-tight tracking-[-0.02em] sm:text-5xl">Bring us the thing that broke.</h2>
-            <p class="mt-4 max-w-md text-sm leading-relaxed text-[#F7F2E7]/60">${address ? "Find us on Main Street — walk-ins welcome during open hours." : "Walk-ins welcome during open hours. Ask for help at the counter."}</p>
+            <p class="mt-4 max-w-md text-[15px] leading-relaxed text-[#F7F2E7]/60 sm:text-base">${address ? "Find us on Main Street — walk-ins welcome during open hours." : "Walk-ins welcome during open hours. Ask for help at the counter."}</p>
           </div>
           <span class="mono text-[9px] uppercase tracking-[0.18em] text-[#F7F2E7]/35">${town}</span>
         </div>
@@ -537,7 +549,7 @@ function fallbackSite(audit: AuditResult, map: MapDetails): string {
     </section>
   </main>
   <footer class="border-t border-[#14231C]/10 py-8">
-    <div class="mx-auto flex max-w-5xl flex-col justify-between gap-2 px-5 mono text-[9px] uppercase tracking-[0.16em] text-[#14231C]/35 sm:flex-row">
+    <div class="mx-auto flex max-w-5xl flex-col justify-between gap-2 px-4 mono text-[9px] uppercase tracking-[0.16em] text-[#14231C]/35 sm:flex-row sm:px-5">
       <p>© ${new Date().getFullYear()} ${name} · ${town}</p>
       <p>Draft replacement site · Northstar</p>
     </div>
@@ -1791,7 +1803,7 @@ Hard requirements:
 2. Tailwind CSS via CDN: <script src="https://cdn.tailwindcss.com"></script>. Configure custom brand colors and fonts inline with tailwind.config = { theme: { extend: { colors: {...}, fontFamily: {...} } } }.
 3. Google Fonts: one display face and one text face that fit this trade and town. Avoid the default AI pairing (Instrument Serif, Playfair Display, Space Grotesk + Inter). Load with <link>.
 4. Lucide icons via <script src="https://unpkg.com/lucide@latest"></script> and <i data-lucide="..."></i>; call lucide.createIcons() once.
-5. Responsive: mobile-first, working hamburger menu with vanilla JS, tap targets 44px+, fluid type, no horizontal scroll. Add a sticky call button on mobile only if a verified phone number exists.
+5. Responsive: follow the mobile rules in the system prompt. Build the base layout at 360px, keep it usable at 320px, and add a sticky call action only when a verified phone number exists; never let it cover the map or visit block.
 6. Evidence discipline:
    - ${this.website ? "Reuse the old site's actual services, story details, hours, address and phone when they are present." : "Use only services, hours, address and contact details that appear in the verified evidence above; there is no old site to copy."} Do not invent or "modernize" facts.
    - If a fact is missing, omit it. Do not use placeholder phone numbers, emails, addresses, ratings, review counts, years in business, owner names, awards, certifications, prices or staff names.
@@ -1800,8 +1812,8 @@ Hard requirements:
    - No contact form that goes nowhere. Use a verified tel: link and a maps link, or a plain visit block.
    - Photos: use the owner-supplied placeholders first, then the verified image URLs listed above. Never add a stock photo, a generated URL, a platform logo or a guessed image. Lead with the image that best shows the place or the work, then put at most three more in one strip; keep a product photo beside the service it belongs to. Do not caption a person unless the evidence names them. Every <img> needs an aspect-ratio wrapper or width/height, loading="lazy", decoding="async", referrerpolicy="no-referrer", a descriptive alt built from the evidence or the owner hint, and onerror="this.style.display='none'" so a blocked hotlink leaves a clean color block instead of a broken icon. Never run body copy across a busy photo without a solid scrim.
    - If no verified image URL is listed, build the entire page with CSS gradients, inline SVG patterns, icon tiles and typography.
-7. Sections, in this order: business header, specific hero, verified proof strip (optional), ${this.website ? "3–6 services taken from the old site" : "verified services from the public record, when any exist"}, story, verified reviews (optional), hours/visit block with the map at the end, closing action, footer. Adapt the middle sections to the vertical playbook above; keep the header, hero, services, visit, closing action and footer. No "Why choose us", no "Our values", no filler.
-8. The hero must contain one concrete fact ${this.website ? "from the old site" : "from the public evidence or the owner's input"} — a service, a street, a specialty, a year only if verified — plus a plain primary action (call, directions, or see services). Do not write "Welcome to", "Your trusted partner", "Experience the difference" or "Where quality meets".
+7. Sections, in this order: business header, specific hero, verified proof strip (optional), 3–6 real offerings ${this.website ? "taken from the old site" : "from the public record, when any exist"} — menu items, room types, products, services or practice areas as the trade fits — story, verified reviews (optional), hours/visit block with the map at the end, closing action, footer. Follow the vertical's Homepage shape above and name the offerings section for the trade; keep the header, hero, offerings, visit, closing action and footer. No "Why choose us", no "Our values", no filler.
+8. The hero must contain one concrete fact ${this.website ? "from the old site" : "from the public evidence or the owner's input"} — a service, a street, a specialty, a year only if verified — plus one plain primary action that fits the trade (see the menu, rooms, products, services, call, or directions). Do not write "Welcome to", "Your trusted partner", "Experience the difference" or "Where quality meets".
 9. Visual craft: a palette derived from the business or trade, not the default dark-neon SaaS look; generous whitespace; crisp borders; one distinct typographic idea; subtle hover and scroll states. Use CSS/SVG texture rather than photos.
 
 Design decisions before you write markup:
@@ -1815,7 +1827,7 @@ Design decisions before you write markup:
 12. Copy: specific, plain and human. No em-dash pileups, no rule-of-three lists, no negative parallelism, no trailing "-ing" commentary, no hype. Read it aloud; if a sentence could belong to any business, rewrite it.
 13. Identity and navigation belong to this business, not to Northstar:
    - The header carries this business's own name or wordmark, its town, and a call or directions action. Never show Northstar, "replacement build", audit scores, or any app chrome.
-   - Every nav item must point at a section on this page (#services, #visit) or at one of the second-level files listed below. The second-level files are: ${this.pagePlan().map((page) => `${page.filename} (${page.label})`).join(", ")}. Never link to any other .html file, a path like /about, the old domain, or href="#". The homepage itself is index.html.
+   - Every nav item must point at a section that exists on this page (for example #menu, #rooms, #products, #services, #visit) or at one of the second-level files listed below. The second-level files are: ${this.pagePlan().map((page) => `${page.filename} (${page.label})`).join(", ")}. Never link to any other .html file, a path like /about, the old domain, or href="#". The homepage itself is index.html.
    - External links (maps, social profiles) need target="_blank" rel="noopener noreferrer".
    - The mobile menu must close after a link is tapped.
 14. Directions: close the page with the visit block, the map marker, and this exact directions link. Do not invent coordinates, an address, or another map embed.
@@ -2002,11 +2014,12 @@ Each page must:
 - Be a complete HTML5 document, roughly 160–320 lines, self-contained, starting with <!doctype html> and ending with </html>.
 - Reuse the homepage's <head> assets (Tailwind CDN, Google Fonts, Lucide if present) and its design tokens. Keep the same visual language; do not invent a second brand.
 - Carry the same header/nav and footer. Navigation must link to index.html and to the other generated files using the exact filenames ${plan.map((page) => page.filename).join(", ")}.
-- Contain only the content for that page. Link back to index.html#services, index.html#visit or the other page as appropriate.
+- Contain only the content for that page. Link back to the homepage and the matching section anchor when it exists (for example index.html#menu, index.html#rooms, index.html#products, index.html#services, index.html#visit), or to the other page.
 - Use only verified facts. Never invent services, prices, hours, people, reviews, awards, addresses or claims. Omit missing facts.
 - Never add a contact form that goes nowhere. Use only a verified tel:, mailto: or maps link.
 - Use the owner photos before any scraped image. Never add a stock photo or a guessed image URL.
 - Be accessible: one h1, descriptive alt text, visible focus styles, sufficient contrast, a skip link, and prefers-reduced-motion support.
+- Be mobile-first like the homepage: include the viewport meta, reuse the same hamburger behavior, collapse grids to one column below md, keep tap targets at least 44px, and guarantee no horizontal scroll at 320px. Put this page's primary action in the first phone screen.
 - Use the vertical's page focus: ${playbook.auditFocus.join("; ")}.
 
 ${COPY_RULES}
