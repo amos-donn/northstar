@@ -37,7 +37,7 @@ function briefMarkdown(audit: AuditResult): string {
     `# ${audit.business.name} — digital audit`,
     "",
     `${audit.business.town} · ${audit.business.industry}`,
-    audit.business.website ? `Website: ${audit.business.website}` : "No official website found",
+    audit.business.website ? `Website: ${audit.business.website}` : "No website supplied",
     "",
     `Scores — overall ${audit.scores.overall}, SEO ${audit.scores.seo}, sentiment ${audit.scores.sentiment}, competitive ${audit.scores.competitive}`,
     "",

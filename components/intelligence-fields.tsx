@@ -298,10 +298,10 @@ export function IntelligenceFields({
           </span>
         </summary>
         <p className="mt-2 text-[11px] leading-relaxed text-[#71717A]">
-          Tavily is preferred for open-web reviews and competitors. Firecrawl
-          reads the business site and covers search when Tavily is absent. Jina
-          is an extraction fallback. Without either, supply the website URL
-          directly.
+          Tavily is preferred for public reviews, profiles and competitors.
+          Firecrawl reads a supplied business site and covers search when Tavily
+          is absent. Jina is an extraction fallback. Without either, a supplied
+          website can still be read, but profiles and reviews are skipped.
         </p>
         <div className="mt-3 space-y-3">
           <div>

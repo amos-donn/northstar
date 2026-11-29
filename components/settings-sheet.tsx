@@ -437,10 +437,11 @@ export function SettingsSheet({
             <span className="text-[10.5px] text-[#52525B]">Optional</span>
           </div>
           <p className="mt-2 text-[11px] leading-relaxed text-[#71717A]">
-            Tavily is preferred for reviews, social mentions and competitors.
-            Firecrawl reads the business site, maps its key subpages, and covers
-            search if Tavily is absent. Jina is an extraction fallback. Without
-            a search key, supply the website URL directly.
+            Tavily is preferred for reviews, profiles and competitors.
+            Firecrawl reads a supplied business site, maps its key subpages, and
+            covers search if Tavily is absent. Jina is an extraction fallback.
+            Without a search key, a supplied website can still be read, but
+            profiles and reviews are skipped.
           </p>
 
           <div className="mt-3 space-y-3">

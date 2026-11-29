@@ -40,7 +40,7 @@ const STEPS = [
   {
     id: "business",
     label: "The business",
-    description: "Name, town, site and season",
+    description: "Name, town, optional site, season",
   },
   {
     id: "photos",
@@ -145,7 +145,7 @@ export function AuditWizard() {
     }
     if (!hasPublicSource) {
       setError(
-        "Add the website URL, or a Firecrawl or Tavily key under Intelligence → Research access. Northstar needs public pages to audit.",
+        "Add a Firecrawl or Tavily key under Intelligence → Research access. Without a website, Northstar needs search access to read public profiles and reviews.",
       );
       setStep(2);
       return;
@@ -309,7 +309,7 @@ export function AuditWizard() {
               </h1>
               <p className="mt-2 max-w-[62ch] text-[12px] leading-relaxed text-[#71717A]">
                 {step === 0
-                  ? "This is the public identity the audit will work from. You can run without a website, but a supplied URL or a research key gives the run much more to work with."
+                  ? "This is the public identity the audit will work from. Leave the website blank if the business has none; Northstar treats that as no current site and audits the public record instead."
                   : step === 1
                     ? "Owner-supplied photos are used first in the replacement site. They are resized in this browser before they are saved with the audit."
                     : step === 2
@@ -363,8 +363,9 @@ export function AuditWizard() {
                         className="input-box h-11 px-3 font-mono text-[11.5px]"
                       />
                       <span className="mt-1 block text-[9.5px] leading-relaxed text-[#52525B]">
-                        No site? Add a Firecrawl or Tavily key in Intelligence so
-                        Northstar can search the public record.
+                        No website? Leave this blank. Northstar will not search
+                        for one; it will read public profiles and reviews
+                        instead.
                       </span>
                     </label>
                   </div>
@@ -469,8 +470,8 @@ export function AuditWizard() {
                         website.trim()
                           ? website.trim()
                           : hasSearchKey
-                            ? "Search research"
-                            : "None — add a site or search key"
+                            ? "No website · public profiles and reviews"
+                            : "None — add a search key"
                       }
                       onEdit={() => go(0)}
                       warning={!hasPublicSource}

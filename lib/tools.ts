@@ -33,7 +33,7 @@ export interface ToolKeys {
 const SOCIAL_DOMAINS =
   /(^|\.)(instagram\.com|facebook\.com|tiktok\.com|nextdoor\.com|pinterest\.com|youtube\.com|threads\.net)$/i;
 const REVIEW_DOMAINS =
-  /(^|\.)(yelp\.com|tripadvisor\.com|google\.com|goo\.gl|bbb\.org|birdeye\.com|yellowpages\.com)$/i;
+  /(^|\.)(yelp\.[a-z.]+|tripadvisor\.[a-z.]+|google\.[a-z.]+|goo\.gl|bbb\.org|birdeye\.com|yellowpages\.com|chamberofcommerce\.com|foursquare\.com|trustpilot\.com|manta\.com|mapquest\.com|opentable\.com|resy\.com|untappd\.com|airbnb\.[a-z.]+|vrbo\.com|booking\.com|expedia\.com|angi\.com|homeadvisor\.com|houzz\.com|thumbtack\.com|porch\.com|healthgrades\.com|zocdoc\.com|psychologytoday\.com|avvo\.com|ratemds\.com|localharvest\.org)$/i;
 
 export function normalizeUrl(raw: string): string {
   const trimmed = raw.trim();

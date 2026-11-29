@@ -247,13 +247,13 @@ export interface StepDef {
 export const STEP_DEFS: StepDef[] = [
   {
     id: "scrape",
-    label: "Read the official site and its key subpages",
-    short: "Site & subpages",
+    label: "Read the supplied website and its key subpages",
+    short: "Website & subpages",
   },
   {
     id: "social",
-    label: "Analyze public social profiles & customer review sentiment",
-    short: "Social & reviews",
+    label: "Review every public profile and review platform",
+    short: "Profiles & reviews",
   },
   {
     id: "competitors",

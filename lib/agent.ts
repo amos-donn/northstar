@@ -24,6 +24,7 @@ import type { ProviderId } from "./providers";
 import { hardenSiteLinks, installMap, renderGoogleMap } from "./site-html";
 import { measureSite } from "./measure";
 import { auditPages, autoFixHtml } from "./guardrails";
+import { reviewPlatformsFor, reviewProfileTargets } from "./reviews";
 import {
   getSeason,
   getVertical,
@@ -82,7 +83,7 @@ const TOOLS: ToolDef[] = [
   {
     name: "web_search",
     description:
-      "Search the live public web. Use it to find the official business website, public social profiles (site:instagram.com, site:facebook.com), customer reviews (Google, Yelp, Tripadvisor), and three nearby competitors in the same town and industry. Returns titles, URLs, and snippets.",
+      "Search the live public web. Use it to check public social profiles (Facebook, Instagram, Nextdoor), review platforms (Google Business Profile, Tripadvisor, Yelp, BBB, OpenTable, Airbnb, Angi, Healthgrades and similar), and three nearby competitors in the same town and industry. Never use it to find or substitute for a business website; the owner either supplied one or the business has none. Returns titles, URLs, and snippets.",
     input_schema: {
       type: "object",
       properties: {
@@ -146,7 +147,7 @@ ${EVIDENCE_RULES}
 
 ${COPY_RULES}`;
 
-const MAX_TOOL_CALLS = 14;
+const MAX_TOOL_CALLS = 40;
 const RESEARCH_BUDGET_MS = 125_000;
 const TOTAL_BUDGET_MS = 270_000;
 
@@ -196,37 +197,6 @@ function asImpact(value: unknown): Impact {
     return normalized;
   }
   return "medium";
-}
-
-function pickWebsite(hits: SearchHit[], name: string): string | null {
-  const blocked =
-    /(^|\.)(facebook\.com|instagram\.com|tiktok\.com|yelp\.com|tripadvisor\.com|yellowpages\.com|linkedin\.com|mapquest\.com|chamberofcommerce\.com|indeed\.com|glassdoor\.com|x\.com|twitter\.com|youtube\.com|pinterest\.com|nextdoor\.com|birdeye\.com|bbb\.org|manta\.com|wikipedia\.org|godaddy\.com|wix\.com|squarespace\.com|thumbtack\.com|angi\.com|doordash\.com|ubereats\.com|grubhub\.com)$/i;
-  const tokens = name
-    .toLowerCase()
-    .replace(/[^a-z0-9 ]/g, " ")
-    .split(/\s+/)
-    .filter((token) => token.length > 2);
-
-  let best: string | null = null;
-  let bestScore = 0;
-
-  for (const hit of hits) {
-    try {
-      const url = new URL(hit.url);
-      const host = url.hostname.replace(/^www\./i, "");
-      if (blocked.test(host)) continue;
-      let score = 1;
-      for (const token of tokens) if (host.includes(token)) score += 3;
-      if (/\.(com|net|org|co|shop|store|biz|us|vt)$/i.test(host)) score += 1;
-      if (score > bestScore) {
-        bestScore = score;
-        best = `${url.protocol}//${url.hostname}${url.pathname === "/" ? "" : url.pathname}`;
-      }
-    } catch {
-      /* ignore malformed URLs */
-    }
-  }
-  return best;
 }
 
 function extractJson(raw: string): Record<string, unknown> | null {
@@ -595,6 +565,12 @@ class AuditRun {
   private startedAt = Date.now();
   private socialSignal = false;
   private competitorSignal = false;
+  private reviewNotes: string[] = [];
+  private reviewCoverage: {
+    label: string;
+    status: "found" | "none" | "error";
+    hits: number;
+  }[] = [];
   private website: string | null = null;
   private siteText = "";
   private images: SiteImage[] = [];
@@ -835,9 +811,33 @@ class AuditRun {
     );
   }
 
-  private digest(limit = 16_000): string {
+  private reviewDigest(limit = 12_000): string {
+    if (!this.reviewCoverage.length && !this.reviewNotes.length) return "";
+    const coverage = this.reviewCoverage
+      .map(
+        (item) =>
+          `${item.label}: ${item.status}${item.hits ? ` (${item.hits} result${item.hits === 1 ? "" : "s"})` : ""}`,
+      )
+      .join("\n");
+    return [
+      "### Review platform sweep",
+      coverage ? `Checked:\n${coverage}` : "",
+      ...this.reviewNotes,
+    ]
+      .filter(Boolean)
+      .join("\n\n")
+      .slice(0, limit);
+  }
+
+  private digest(limit = 20_000): string {
     const chunks: string[] = [];
     let total = 0;
+    const reviews = this.reviewDigest();
+    if (reviews) {
+      chunks.push(reviews);
+      total += reviews.length;
+    }
+    const toolChunks: string[] = [];
     for (let index = this.transcript.length - 1; index >= 0; index--) {
       const entry = this.transcript[index];
       if (entry.role !== "tool") continue;
@@ -845,11 +845,11 @@ class AuditRun {
         const result = entry.results[inner];
         const trimmed = result.content.slice(0, 3200);
         if (total + trimmed.length > limit) continue;
-        chunks.push(`### ${result.name}\n${trimmed}`);
+        toolChunks.push(`### ${result.name}\n${trimmed}`);
         total += trimmed.length;
       }
     }
-    return chunks.reverse().join("\n\n");
+    return [...chunks, ...toolChunks.reverse()].join("\n\n");
   }
 
   private async guard<T>(step: StepId, fn: () => Promise<T>): Promise<T> {
@@ -867,40 +867,23 @@ class AuditRun {
   /* ── Phase 1: locate & scrape ───────────────────────────────────────────── */
 
   private async locateWebsite() {
-    this.step("scrape", "active", "Locating official site");
-    this.searchPreference = "site";
-
-    if (this.input.websiteUrl?.trim()) {
-      this.website = normalizeUrl(this.input.websiteUrl);
-      this.log(`Using supplied website: ${this.website}`);
-    } else if (this.hasSearch) {
-      try {
-        this.log(`Searching for ${this.input.businessName} in ${this.town}…`);
-        const response = await this.searchHits(
-          `"${this.input.businessName}" ${this.town} Vermont official website`,
-        );
-        this.website = pickWebsite(response.hits, this.input.businessName);
-      } catch (error) {
-        if (isFatalProviderError(error) || error instanceof ToolConfigError) {
-          throw error;
-        }
-        this.warn(
-          `Site lookup failed (${error instanceof Error ? condense(error.message, 100) : "network error"}). Continuing without a confirmed website.`,
-        );
-      }
-    } else {
-      throw new ToolConfigError(
-        "Northstar needs public pages to audit. Add a Firecrawl or Tavily key in Intelligence settings → Research, or paste the business website URL and run again.",
+    if (!this.input.websiteUrl?.trim()) {
+      this.step("scrape", "active", "No website supplied");
+      this.log(
+        "No website URL was supplied. Treating this business as having no current website; no site will be searched for or audited.",
+        "ok",
       );
-    }
-
-    if (!this.website) {
-      this.step("scrape", "done", "No official site found — public mentions only");
       this.warn(
-        "No official website surfaced. The audit relies on public mentions and the information you provided.",
+        "No website was supplied. The audit treats this business as having no current website and relies on public profiles, reviews and the details the owner provided.",
       );
+      this.step("scrape", "done", "No current website");
       return;
     }
+
+    this.step("scrape", "active", "Reading the supplied website");
+    this.searchPreference = "site";
+    this.website = normalizeUrl(this.input.websiteUrl);
+    this.log(`Using supplied website: ${this.website}`);
 
     const result = await scrapePage(this.website, this.credentials);
     this.toolCallCount += 1;
@@ -977,54 +960,150 @@ class AuditRun {
   /* ── Phase 2: reputation ────────────────────────────────────────────────── */
 
   private async researchReputation() {
-    this.step("social", "active", "Reading public reviews");
+    this.step("social", "active", "Checking review and profile sites");
     this.searchPreference = "open";
 
     if (!this.hasSearch) {
       this.step("social", "done", "Skipped — no search key");
       this.warn(
-        "Reputation research was skipped because no search key is configured. Add Firecrawl or Tavily in settings for a complete audit.",
+        "Review research was skipped because no search key is configured. Add Firecrawl or Tavily in settings for a complete audit.",
       );
       return;
     }
 
-    if (this.toolUse) {
-      try {
-        await this.toolLoop(
-          `Phase 2 — reputation. Business: "${this.input.businessName}" in ${this.town}, Vermont. ${
-            this.website ? `Website: ${this.website}` : "No official website confirmed."
-          }
+    const platforms = reviewPlatformsFor(this.vertical);
+    this.log(
+      `Checking ${platforms.length} public review and profile sources: ${platforms
+        .map((platform) => platform.label)
+        .join(", ")}.`,
+    );
 
-Use web_search to inspect public reputation only:
-1) At least one public social query (site:instagram.com, site:facebook.com, or nextdoor.com).
-2) At least one customer-review query (Google reviews, Yelp, Tripadvisor, BBB).
-Optionally scrape one public review page.
-
-Capture exact review text, reviewer first names, platform, star rating and review count only when they appear in the result. Mark anything else as unverified. Run 2–4 searches, then stop calling tools. Do not fabricate reviews or star ratings.`,
-          3,
+    const batchSize = 4;
+    for (let index = 0; index < platforms.length; index += batchSize) {
+      if (this.aborted() || this.researchExpired()) break;
+      if (this.toolCallCount >= MAX_TOOL_CALLS - 12) {
+        this.warn(
+          "The run reached its research budget before every review platform could be checked.",
         );
+        break;
+      }
+
+      const batch = platforms.slice(index, index + batchSize);
+      const settled = await Promise.allSettled(
+        batch.map(async (platform) => ({
+          platform,
+          response: await this.searchHits(
+            platform.query(this.input.businessName, this.town),
+          ),
+        })),
+      );
+
+      for (let position = 0; position < settled.length; position++) {
+        const platform = batch[position];
+        const outcome = settled[position];
+        if (outcome.status === "rejected") {
+          if (
+            outcome.reason instanceof ToolConfigError ||
+            isFatalProviderError(outcome.reason)
+          ) {
+            throw outcome.reason;
+          }
+          this.reviewCoverage.push({
+            label: platform.label,
+            status: "error",
+            hits: 0,
+          });
+          this.log(
+            `${platform.label} could not be checked: ${
+              outcome.reason instanceof Error
+                ? condense(outcome.reason.message, 100)
+                : "network error"
+            }.`,
+            "warn",
+          );
+          continue;
+        }
+
+        const hits = outcome.value.response.hits;
+        this.reviewCoverage.push({
+          label: platform.label,
+          status: hits.length ? "found" : "none",
+          hits: hits.length,
+        });
+        if (!hits.length) continue;
+
+        this.socialSignal = true;
+        this.reviewNotes.push(
+          `#### ${platform.label}\n${hits
+            .slice(0, 1)
+            .map(
+              (hit) =>
+                `- ${hit.title} — ${hit.url}\n  ${condense(hit.content, 360)}`,
+            )
+            .join("\n")}`,
+        );
+      }
+
+      this.log(
+        `Checked ${batch.map((platform) => platform.label).join(", ")}.`,
+      );
+    }
+
+    const found = this.reviewCoverage.filter((item) => item.status === "found");
+    const empty = this.reviewCoverage.filter((item) => item.status === "none");
+    if (found.length) {
+      this.log(
+        `Public presence found on ${found.length} of ${this.reviewCoverage.length} checked sources: ${found
+          .map((item) => item.label)
+          .join(", ")}.`,
+        "ok",
+      );
+    }
+    if (empty.length) {
+      this.log(
+        `No public result from: ${empty.map((item) => item.label).join(", ")}.`,
+      );
+    }
+
+    const targets = reviewProfileTargets(this.evidence, 2);
+    for (const target of targets) {
+      if (
+        this.aborted() ||
+        this.researchExpired() ||
+        this.toolCallCount >= MAX_TOOL_CALLS - 5
+      ) {
+        break;
+      }
+      try {
+        const content = await this.scrape(target.url);
+        if (content.length > 120) {
+          this.reviewNotes.push(
+            `#### Extracted review page\n${target.title || target.url}\n${target.url}\n${content.slice(0, 2600)}`,
+          );
+          this.log(`Read the public review page at ${target.url}.`, "ok");
+        }
       } catch (error) {
-        this.handleResearchFailure(error, "Reputation research");
+        this.log(
+          `Could not extract ${target.url}: ${
+            error instanceof Error ? condense(error.message, 100) : "network error"
+          }.`,
+          "warn",
+        );
       }
     }
 
     if (!this.socialSignal) {
       this.warn(
-        "No strong public social or review footprint surfaced. Sentiment is scored cautiously.",
-      );
-      await this.fallbackSearches(
-        [
-          `"${this.input.businessName}" ${this.town} reviews`,
-          `site:facebook.com "${this.input.businessName}" ${this.input.town}`,
-        ],
-        "Reputation research",
+        "No public social or review footprint surfaced after checking the full platform list. Sentiment is scored cautiously.",
       );
     }
 
     this.step(
       "social",
       "done",
-      this.socialSignal ? "Public mentions analyzed" : "Limited public footprint",
+      this.socialSignal
+        ? `${this.reviewCoverage.length} sources checked`
+        : "Limited public footprint",
     );
   }
 
@@ -1151,6 +1230,9 @@ Record only what the results actually show. Do not invent a competitor's strengt
   }
 
   private measurementPrompt(): string {
+    if (!this.website) {
+      return "No website was supplied, so this business is treated as having no current site. There is nothing to measure and no existing site to compare. Do not describe or imply one.";
+    }
     const m = this.measurements;
     if (!m) {
       return "No live measurement was available. Do not invent speed, accessibility or SEO numbers.";
@@ -1330,13 +1412,15 @@ Use these exact values when they matter. Never contradict a measured number or i
 
 Business name: ${this.input.businessName}
 Town: ${this.town}
-${this.website ? `Resolved website: ${this.website}` : "No official website found."}
+${this.website ? `Supplied website: ${this.website}` : "No website was supplied. Treat this business as having no current website. Do not imply that a site exists, was found, or was audited."}
 
 Site excerpt (homepage plus mapped key subpages):
-${this.siteText ? this.siteText.slice(0, 8000) : "(not available)"}
+${this.siteText ? this.siteText.slice(0, 8000) : "(no site supplied; there is no current site to read)"}
 
 Public evidence collected by the agent (most recent first):
 ${this.digest() || this.checkpointDigest}
+
+The evidence begins with the review-platform sweep. The platforms marked "none" were checked and returned no public result; that is not proof the business has no reviews. Name the platform when citing a review, rating or profile, and never infer a rating or count from silence.
 
 ${playbookContext(this.vertical, this.season)}
 
@@ -1459,8 +1543,9 @@ ${schema}${
       name: asString(rawBusiness.name, this.input.businessName),
       town: asString(rawBusiness.town, this.town),
       industry: asString(rawBusiness.industry, "Local business"),
-      website:
-        normalizeUrl(asString(rawBusiness.website)) || this.website || null,
+      // The owner's input is the only source of truth for the business website.
+      // Never let the model invent one when no URL was supplied.
+      website: this.website ?? null,
       summary: asString(
         rawBusiness.summary,
         "A local Vermont business serving its community.",
@@ -1621,7 +1706,7 @@ ${schema}${
         "Local search coverage has not been verified service-by-service.",
       ],
       competitors,
-      executiveBrief: `This brief was produced by Northstar's deterministic fallback after the selected model could not return a usable audit (${reason}). It is deliberately cautious: treat it as a starting map, not a final judgment.\n\nWhat the run did establish is that ${this.input.businessName}${hasWebsite ? " has a public website" : " did not surface an official website"} in ${this.town}${this.socialSignal ? ", with public review or social mentions available" : ", with a thin public footprint"}. ${this.competitorSignal ? "Nearby alternatives were surfaced during research." : "Competitor research was limited in this run."}\n\nBefore acting, re-run with a stronger model. The fastest wins remain the basics: one clear mobile page, consistent hours, and a service page for each thing the business actually sells.`,
+      executiveBrief: `This brief was produced by Northstar's deterministic fallback after the selected model could not return a usable audit (${reason}). It is deliberately cautious: treat it as a starting map, not a final judgment.\n\nWhat the run did establish is that ${this.input.businessName}${hasWebsite ? " has a public website" : " has no current website (none was supplied)"} in ${this.town}${this.socialSignal ? ", with public review or social mentions available" : ", with a thin public footprint"}. ${this.competitorSignal ? "Nearby alternatives were surfaced during research." : "Competitor research was limited in this run."}\n\nBefore acting, re-run with a stronger model. The fastest wins remain the basics: one clear mobile page, consistent hours, and a service page for each thing the business actually sells.`,
       websiteHtml: "",
       images: this.images,
       sources: this.sourceList(),
@@ -1668,8 +1753,8 @@ ${schema}${
 Business intelligence (verified facts only):
 ${JSON.stringify(context, null, 2)}
 
-Old site text — the primary source for services, story, hours, address and voice. This includes the homepage and mapped key subpages; if two pages conflict, prefer the more specific page and do not guess. Reuse what is stated here; do not upgrade it with guesses:
-${this.siteText ? this.siteText.slice(0, 11000) : "(No usable site text. Build a smaller, honest site from the verified facts above.)"}
+${this.website ? "Old site text — the primary source for services, story, hours, address and voice. This includes the homepage and mapped key subpages; if two pages conflict, prefer the more specific page and do not guess. Reuse what is stated here; do not upgrade it with guesses:" : "No website was supplied. Treat this business as having no current website. Do not search for, reference, imitate or claim an existing site. This is its first site; build it from the verified facts and public evidence above, and omit anything the evidence does not support."}
+${this.siteText ? this.siteText.slice(0, 11000) : "(No old site text. Use only verified facts and public evidence.)"}
 
 Public evidence excerpts. These may include reviews and competitor pages. Use them only for facts about this business. A quotation is allowed only when the exact words appear below; otherwise paraphrase without quotation marks:
 ${this.digest(6000) || this.checkpointDigest.slice(0, 6000) || "(none)"}
@@ -1708,20 +1793,20 @@ Hard requirements:
 4. Lucide icons via <script src="https://unpkg.com/lucide@latest"></script> and <i data-lucide="..."></i>; call lucide.createIcons() once.
 5. Responsive: mobile-first, working hamburger menu with vanilla JS, tap targets 44px+, fluid type, no horizontal scroll. Add a sticky call button on mobile only if a verified phone number exists.
 6. Evidence discipline:
-   - Reuse the old site's actual services, story details, hours, address and phone when they are present. Do not invent or "modernize" facts.
+   - ${this.website ? "Reuse the old site's actual services, story details, hours, address and phone when they are present." : "Use only services, hours, address and contact details that appear in the verified evidence above; there is no old site to copy."} Do not invent or "modernize" facts.
    - If a fact is missing, omit it. Do not use placeholder phone numbers, emails, addresses, ratings, review counts, years in business, owner names, awards, certifications, prices or staff names.
    - Reviews: quote only exact text from the evidence above, with a first name and platform if those appear. If no exact quote exists, omit the testimonial section entirely. Never create a customer quote, star rating, review count or reviewer photo.
    - Social proof placement: a short reviews section after services, before the story; verified profile links in the footer. If there is no verified review text or profile, skip both. When a Google, Tripadvisor or Facebook profile URL appears in the evidence, link to that profile in plain text; never reproduce a star widget or review-count badge. Do not invent a platform logo or rating.
    - No contact form that goes nowhere. Use a verified tel: link and a maps link, or a plain visit block.
    - Photos: use the owner-supplied placeholders first, then the verified image URLs listed above. Never add a stock photo, a generated URL, a platform logo or a guessed image. Lead with the image that best shows the place or the work, then put at most three more in one strip; keep a product photo beside the service it belongs to. Do not caption a person unless the evidence names them. Every <img> needs an aspect-ratio wrapper or width/height, loading="lazy", decoding="async", referrerpolicy="no-referrer", a descriptive alt built from the evidence or the owner hint, and onerror="this.style.display='none'" so a blocked hotlink leaves a clean color block instead of a broken icon. Never run body copy across a busy photo without a solid scrim.
    - If no verified image URL is listed, build the entire page with CSS gradients, inline SVG patterns, icon tiles and typography.
-7. Sections, in this order: business header, specific hero, verified proof strip (optional), 3–6 services taken from the old site, story, verified reviews (optional), hours/visit block with the map at the end, closing action, footer. Adapt the middle sections to the vertical playbook above; keep the header, hero, services, visit, closing action and footer. No "Why choose us", no "Our values", no filler.
-8. The hero must contain one concrete fact from the old site — a service, a street, a specialty, a year only if verified — plus a plain primary action (call, directions, or see services). Do not write "Welcome to", "Your trusted partner", "Experience the difference" or "Where quality meets".
+7. Sections, in this order: business header, specific hero, verified proof strip (optional), ${this.website ? "3–6 services taken from the old site" : "verified services from the public record, when any exist"}, story, verified reviews (optional), hours/visit block with the map at the end, closing action, footer. Adapt the middle sections to the vertical playbook above; keep the header, hero, services, visit, closing action and footer. No "Why choose us", no "Our values", no filler.
+8. The hero must contain one concrete fact ${this.website ? "from the old site" : "from the public evidence or the owner's input"} — a service, a street, a specialty, a year only if verified — plus a plain primary action (call, directions, or see services). Do not write "Welcome to", "Your trusted partner", "Experience the difference" or "Where quality meets".
 9. Visual craft: a palette derived from the business or trade, not the default dark-neon SaaS look; generous whitespace; crisp borders; one distinct typographic idea; subtle hover and scroll states. Use CSS/SVG texture rather than photos.
 
 Design decisions before you write markup:
 - Pick three or four colors from the trade, the building or the town: paper, ink, one accent, one muted line. Put them in CSS custom properties and check text contrast; no purple-blue SaaS gradients, glass cards or neon glow.
-- Choose a display face and a text face that suit this business. If the old site has a wordmark or a distinctive type choice, echo it; do not default to Instrument Serif, Playfair, Space Grotesk or an all-Inter page.
+- Choose a display face and a text face that suit this business. If the supplied site has a wordmark or a distinctive type choice, echo it; do not default to Instrument Serif, Playfair, Space Grotesk or an all-Inter page.
 - Set a five-step type scale and an 8px spacing rhythm. Cap the content at 1100–1200px, use 20–28px mobile gutters, and let one element break the grid instead of boxing every section.
 - Prefer a list, a table, a price/availability block or a wide editorial row over three identical feature cards. No fake metric band, no generic icon row, no 'Why choose us'.
 - Every visual decision must survive with no photos. If a verified image URL is absent, use type, rules, color fields and inline SVG patterns.

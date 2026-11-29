@@ -18,7 +18,7 @@ The app is built on Next.js + OpenNext for Cloudflare Workers. In development, `
 1. **Landing page** (`/`) — one call to action: **Improve my business today**. It opens the dashboard with a first-visit welcome state.
 2. **Dashboard** (`/dashboard`) — saved audits with status, score, town and date. A first-arrival dialog points at a new audit. Returning visitors see their list.
 3. **New audit** (`/audits/new`) — a four-step onboarding flow:
-   - **The business** — name, town, website, vertical playbook, Vermont season.
+   - **The business** — name, town, optional website, vertical playbook, Vermont season. If the website is blank, Northstar treats the business as having no current site and never searches for one.
    - **Photos** — up to four owner photos, resized in the browser before upload, each with an alt description.
    - **Intelligence** — provider, key, model, optional research keys, and a connection test.
    - **Review** — what will run, a rough token/time estimate, and **Run Audit**.
@@ -29,6 +29,8 @@ A saved audit also exposes **Retry synthesis** and **Retry website** when a run 
 ## What a run produces
 
 **Real measurements, not guesses.** The audit fetches the homepage and records the final URL, status code, HTTPS, response headers, DNS A/MX records, sampled internal links, and on-page checks (title, description, viewport, H1s, image alt text, structured data, social image, canonical, form actions). Google PageSpeed Insights adds mobile Lighthouse scores for performance, accessibility, SEO and best practices, plus LCP, CLS, TBT, FCP, Speed Index, page weight, and a field-data LCP when available. If PageSpeed is unavailable, the run continues and says so. Every number is shown in the workspace with its source.
+
+**A full review sweep.** Reputation research checks a fixed platform matrix rather than leaving coverage to the model: Google Business Profile and Google reviews, Facebook, Instagram, Tripadvisor, Yelp, Better Business Bureau, Nextdoor, Yellow Pages, Birdeye, Chamber of Commerce, Foursquare, Trustpilot, Manta and MapQuest, plus vertical sites such as OpenTable, Resy, Untappd, Airbnb, Vrbo, Booking.com, Expedia, Angi, HomeAdvisor, Houzz, Thumbtack, Porch, Healthgrades, Zocdoc, Psychology Today, Avvo, RateMDs and LocalHarvest. Each query is logged, results and exact snippets feed synthesis, and up to two profile pages are extracted for exact review text. A platform marked “none” means it was checked with no public result; it is never treated as proof that no reviews exist.
 
 **Vermont playbooks.** Seven verticals — restaurant/café, inn/lodging, retail, trades, professional services, food producer, and general local business — each carry audit focus areas, site sections, two second-level pages, and photo guidance. Six seasons — year-round, foliage, ski, summer, spring/mud, and holiday — change what the run looks for and what the replacement site foregrounds. Playbook intent is passed into both synthesis and site generation.
 
@@ -71,8 +73,8 @@ The workspace estimates the run before it starts (roughly 38–64k tokens, 2–4
 
 ## Research routing
 
-- **Firecrawl is site-specific.** It runs the official-site lookup, maps internal pages, and scrapes the homepage plus up to three priority subpages: services/products, about/story, and contact/visit. It also handles search when no Tavily key exists.
-- **Tavily is open-web.** When both keys are present, it runs reputation and competitor queries; Firecrawl still handles site extraction. If Tavily fails, Firecrawl search is the fallback.
+- **Firecrawl is site-specific.** It maps internal pages and scrapes the homepage plus up to three priority subpages: services/products, about/story, and contact/visit. It only runs when the owner supplied a website, and it also handles search when no Tavily key exists.
+- **Tavily is open-web.** When both keys are present, it runs the review-platform and competitor queries; Firecrawl still handles the supplied-site extraction. If Tavily fails, Firecrawl search is the fallback.
 - **Jina is extraction-only.** It is used when Firecrawl is absent or a Firecrawl scrape fails. Jina Reader works without a key at low volume.
 
 Firecrawl details:
@@ -84,7 +86,8 @@ Firecrawl details:
 ### Failure paths
 
 - If a provider/model cannot tool-call, the agent runs a deterministic research pass with direct search/scrape calls instead of looping.
-- With a Firecrawl or Tavily key, a business name is enough to locate a site. Without either, a supplied website still produces a full audit; without a website, onboarding asks for research access before the run starts.
+- A supplied website is scraped directly. With no website, the audit never searches for, finds, or audits one: it treats the business as having no current site and relies on public profiles, reviews and the owner's input.
+- Without a search key, a supplied website can still produce an audit, but profiles, reviews and competitors are skipped. With no website, onboarding requires a Firecrawl or Tavily key so there is still a public record to audit.
 - Invalid JSON gets one repair attempt, then a deterministic synthesis fallback.
 - Provider rate limits, 5xx responses, and transient network errors retry with backoff; unsupported sampling parameters are retried without them; fatal auth/quota errors stop cleanly and are saved on the audit.
 - Site generation retries once, then falls back to a verified static page when a model returns unusable HTML.
@@ -149,6 +152,7 @@ lib/
   measure.ts                  PageSpeed, homepage, headers, DNS, link sampling
   guardrails.ts               deterministic checks and safe HTML fixes
   playbooks.ts                seven verticals and six Vermont seasons
+  reviews.ts                  review-platform matrix and profile-page selection
   estimate.ts                 pre-run token/time/page estimate
   zip.ts                      store-only ZIP writer for multi-page downloads
   stream.ts                   NDJSON framing for the run route

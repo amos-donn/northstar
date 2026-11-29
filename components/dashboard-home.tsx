@@ -432,7 +432,7 @@ function DashboardInner() {
 
               <ol className="mt-5 space-y-2.5">
                 {[
-                  "Business name, town and website",
+                  "Business name, town and optional website",
                   "A few real photos and the season",
                   "Your provider key, then Run Audit",
                 ].map((line, index) => (
