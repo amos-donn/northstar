@@ -10,6 +10,12 @@ build/
 dist/
 next-env.d.ts
 
+# cloudflare
+.open-next/
+.wrangler/
+.dev.vars
+cloudflare-env.d.ts
+
 # local env — never commit
 .env
 .env.local
