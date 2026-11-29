@@ -2,9 +2,9 @@ import type { Metadata, Viewport } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Northstar — Field audits for Vermont small business",
+  title: "Northstar — Digital presence audits for Vermont small business",
   description:
-    "Northstar reads the public web, benchmarks three Vermont competitors, and writes a complete replacement website in one autonomous run. Bring your own model key.",
+    "Northstar measures your public presence, benchmarks local competitors, and builds a complete multi-page replacement site. Saved audits, real evidence, bring your own key.",
   applicationName: "Northstar",
   authors: [{ name: "Northstar" }],
   keywords: [
@@ -16,9 +16,9 @@ export const metadata: Metadata = {
     "BYOK",
   ],
   openGraph: {
-    title: "Northstar — Field audits for Vermont small business",
+    title: "Northstar — Digital presence audits for Vermont small business",
     description:
-      "Live-web research, local benchmarking, and an instantly generated replacement website.",
+      "Measured evidence, local benchmarking, and a multi-page replacement site — saved so you can come back to it.",
     type: "website",
   },
 };

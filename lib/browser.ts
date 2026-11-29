@@ -1,3 +1,6 @@
+import { createZip } from "./zip";
+import type { SitePage } from "./types";
+
 export async function copyText(text: string): Promise<boolean> {
   if (!text) return false;
   try {
@@ -42,6 +45,23 @@ export function downloadText(
  * Maps refuses to paint inside them; the preview route gives the build a real
  * http(s) origin, so embedded maps and other framed content load.
  */
+export function downloadSiteZip(
+  slug: string,
+  pages: SitePage[],
+): void {
+  const blob = createZip(
+    pages.map((page) => ({ name: page.filename, content: page.html })),
+  );
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `${slug || "northstar-site"}.zip`;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1_500);
+}
+
 export function openHtmlInNewTab(html: string, hash = ""): void {
   if (!html) return;
   const form = document.createElement("form");

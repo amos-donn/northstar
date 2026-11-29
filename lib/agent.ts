@@ -22,15 +22,31 @@ import {
 } from "./tools";
 import type { ProviderId } from "./providers";
 import { hardenSiteLinks, installMap, renderGoogleMap } from "./site-html";
+import { measureSite } from "./measure";
+import { auditPages, autoFixHtml } from "./guardrails";
+import {
+  getSeason,
+  getVertical,
+  playbookContext,
+  suggestVertical,
+} from "./playbooks";
 import type {
+  AuditCheckpoint,
   AuditInput,
   AuditResult,
   BusinessProfile,
+  BusinessSeason,
+  BusinessVertical,
   Competitor,
   Impact,
   LogLevel,
+  OwnerPhoto,
+  QualityReport,
   QuickWin,
+  RunPhase,
   SiteImage,
+  SiteMeasurements,
+  SitePage,
   SourceRef,
   StepId,
   StreamEvent,
@@ -50,6 +66,14 @@ export interface AuditCredentials {
 export interface AuditRunOptions {
   credentials: AuditCredentials;
   signal?: AbortSignal;
+  /** Full run, synthesis retry, or website-only retry. */
+  phase?: RunPhase;
+  /** Saved research and audit state used by retries. */
+  resume?: AuditCheckpoint | null;
+  /** Owner-supplied photos, already compressed to data URLs. */
+  photos?: OwnerPhoto[];
+  /** Persist a checkpoint after research and synthesis. */
+  onCheckpoint?: (checkpoint: AuditCheckpoint) => Promise<void> | void;
 }
 
 /* ── Tools ─────────────────────────────────────────────────────────────────── */
@@ -112,6 +136,9 @@ ${EVIDENCE_RULES}
 ${COPY_RULES}
 
 You have two tools: web_search and scrape_url. Be efficient, prefer primary sources, and stop calling tools as soon as the phase is answered.`;
+
+const SITE_SYSTEM_PROMPT =
+  "You are Northstar's principal product designer and front-end engineer. You ship complete, accessible, self-contained marketing sites with distinctive visual craft and real content. You output raw HTML only.";
 
 const SYNTH_SYSTEM_PROMPT = `You are Northstar's senior digital strategist. You write decision-ready audits that a busy owner can act on this week. You are specific, unsentimental, and honest about missing evidence. You return only valid JSON that matches the requested schema — no markdown fences, no commentary.
 
@@ -258,6 +285,54 @@ function ensureSiteBasics(html: string): string {
     );
   }
   return output;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/** Remove links to second-level pages that were never generated. */
+function removeMissingPages(html: string, filenames: string[]): string {
+  let output = html;
+  for (const filename of filenames) {
+    const pattern = escapeRegExp(filename);
+    output = output
+      .replace(new RegExp(`\\bhref\\s*=\\s*["']${pattern}["']`, "gi"), 'href="#"')
+      .replace(new RegExp(`\\sdata-northstar-page\\s*=\\s*["']${pattern}["']`, "gi"), "");
+  }
+  return output;
+}
+
+function extractPageBlocks(
+  text: string,
+  plan: { filename: string; label: string }[],
+): { filename: string; label: string; html: string }[] {
+  const cleaned = text
+    .replace(/```(?:html)?/gi, "")
+    .replace(/```/g, "")
+    .trim();
+  const pages: { filename: string; label: string; html: string }[] = [];
+
+  for (const page of plan) {
+    const pattern = new RegExp(
+      `===\\s*PAGE:\\s*${escapeRegExp(page.filename)}\\s*(?:\\|[^=]*)?===([\\s\\S]*?)(?====\\s*PAGE:|===END===|$)`,
+      "i",
+    );
+    const match = cleaned.match(pattern);
+    if (!match) continue;
+    const raw = match[1];
+    const start = raw.search(/<!doctype html|<html[\s>]/i);
+    if (start === -1) continue;
+    const end = raw.toLowerCase().lastIndexOf("</html>");
+    if (end === -1) continue;
+    pages.push({
+      filename: page.filename,
+      label: page.label,
+      html: raw.slice(start, end + 7).trim(),
+    });
+  }
+
+  return pages;
 }
 
 function escapeHtml(value: string): string {
@@ -528,6 +603,14 @@ class AuditRun {
   private town: string;
   private hasSearch: boolean;
   private toolUse = true;
+  private vertical: BusinessVertical;
+  private season: BusinessSeason;
+  private ownerPhotos: OwnerPhoto[] = [];
+  private measurements: SiteMeasurements | null = null;
+  private phase: RunPhase = "full";
+  private resume: AuditCheckpoint | null = null;
+  private checkpointDigest = "";
+  private onCheckpoint?: (checkpoint: AuditCheckpoint) => Promise<void> | void;
 
   constructor(
     input: AuditInput,
@@ -545,6 +628,14 @@ class AuditRun {
     });
     this.town = normalizeTown(input.town);
     this.hasSearch = hasSearchAccess(options.credentials);
+    this.vertical =
+      input.vertical ??
+      suggestVertical(`${input.businessName} ${input.websiteUrl ?? ""}`);
+    this.season = input.season ?? "year_round";
+    this.ownerPhotos = options.photos ?? [];
+    this.phase = options.phase ?? "full";
+    this.resume = options.resume ?? null;
+    this.onCheckpoint = options.onCheckpoint;
   }
 
   private log(text: string, level: LogLevel = "info") {
@@ -1011,6 +1102,184 @@ Record only what the results actually show. Do not invent a competitor's strengt
     }
   }
 
+  /* ── Measurement, checkpoints, and owner photos ──────────────────────────── */
+
+  private playbookLabel(): string {
+    return `${getVertical(this.vertical).label} · ${getSeason(this.season).label}`;
+  }
+
+  private provisionalBusiness(): BusinessProfile {
+    return {
+      name: this.input.businessName,
+      town: this.town,
+      industry: getVertical(this.vertical).short,
+      website: this.website,
+      summary: this.siteText
+        ? cleanText(this.siteText, 280)
+        : `${this.input.businessName} is a local business in ${this.town}.`,
+      brandVibe: "local, independent, practical",
+      address: null,
+      hours: null,
+    };
+  }
+
+  private checkpoint(audit?: AuditResult): AuditCheckpoint {
+    return {
+      business: audit?.business ?? this.provisionalBusiness(),
+      siteText: this.siteText,
+      digest: this.digest() || this.checkpointDigest,
+      images: this.images,
+      sources: this.sourceList(),
+      measurements: this.measurements,
+      ...(audit ? { audit } : {}),
+    };
+  }
+
+  private async notifyCheckpoint(audit?: AuditResult): Promise<void> {
+    if (!this.onCheckpoint) return;
+    try {
+      await this.onCheckpoint(this.checkpoint(audit));
+    } catch (error) {
+      this.log(
+        `Checkpoint could not be saved: ${condense(
+          error instanceof Error ? error.message : "database error",
+          120,
+        )}`,
+        "warn",
+      );
+    }
+  }
+
+  private measurementPrompt(): string {
+    const m = this.measurements;
+    if (!m) {
+      return "No live measurement was available. Do not invent speed, accessibility or SEO numbers.";
+    }
+    const speed = m.pageSpeed;
+    const speedLine = speed
+      ? [
+          speed.performance !== null ? `performance ${speed.performance}/100` : null,
+          speed.accessibility !== null
+            ? `accessibility ${speed.accessibility}/100`
+            : null,
+          speed.seo !== null ? `SEO ${speed.seo}/100` : null,
+          speed.bestPractices !== null
+            ? `best practices ${speed.bestPractices}/100`
+            : null,
+          speed.lcpMs !== null ? `LCP ${(speed.lcpMs / 1000).toFixed(2)}s` : null,
+          speed.cls !== null ? `CLS ${speed.cls.toFixed(3)}` : null,
+          speed.totalBytes !== null
+            ? `page weight ${Math.round(speed.totalBytes / 1024)}KB`
+            : null,
+        ]
+          .filter(Boolean)
+          .join(" · ")
+      : "PageSpeed unavailable";
+    return `Measured ${m.checkedAt} from ${m.finalUrl}
+HTTP ${m.statusCode ?? "unknown"}${m.https ? " over HTTPS" : " without HTTPS"}
+${speedLine}
+${m.checks.map((item) => `- ${item.label}: ${item.status} — ${item.detail}`).join("\n")}
+Use these exact values when they matter. Never contradict a measured number or invent a score that was not measured.`;
+  }
+
+  private async collectMeasurements(): Promise<void> {
+    if (!this.website) return;
+    this.log("Measuring the live site: PageSpeed, mobile view, headers, DNS and sampled links…");
+    try {
+      const measurements = await measureSite(this.website, this.signal);
+      if (this.aborted()) return;
+      this.measurements = measurements;
+      this.emit({ type: "measure", data: measurements });
+      const speed = measurements.pageSpeed;
+      if (speed?.performance !== null && speed?.performance !== undefined) {
+        this.log(
+          `Measured mobile performance ${speed.performance}/100${
+            speed.lcpMs !== null ? `, LCP ${(speed.lcpMs / 1000).toFixed(1)}s` : ""
+          }.`,
+          "ok",
+        );
+      } else {
+        this.log(
+          "Live page checks completed; PageSpeed Insights was unavailable for this URL.",
+          "warn",
+        );
+      }
+    } catch (error) {
+      this.warn(
+        `Live measurement was skipped: ${
+          error instanceof Error ? condense(error.message, 120) : "network error"
+        }`,
+      );
+    }
+  }
+
+  private ownerPhotoBlock(): string {
+    if (!this.ownerPhotos.length) return "(none supplied by the owner)";
+    return this.ownerPhotos
+      .map(
+        (photo, index) =>
+          `${index + 1}. placeholder {{PHOTO_${index + 1}}} — alt hint: ${
+            photo.alt || "write a plain, accurate description from the business context"
+          }`,
+      )
+      .join("\n");
+  }
+
+  private preparePageHtml(html: string, ensureGallery: boolean): string {
+    let output = html;
+    if (this.ownerPhotos.length) {
+      const usedPlaceholder = /\{\{\s*PHOTO[_-]?\d+\s*\}\}/i.test(output);
+      if (ensureGallery && !usedPlaceholder) {
+        output = this.injectPhotoGallery(output);
+      }
+      output = output.replace(
+        /\{\{\s*PHOTO[_-]?(\d+)\s*\}\}/gi,
+        (match, raw: string) => {
+          const photo = this.ownerPhotos[Number(raw) - 1];
+          return photo
+            ? `data:${photo.mime};base64,${photo.data}`
+            : match;
+        },
+      );
+    }
+    return autoFixHtml(output).html;
+  }
+
+  private injectPhotoGallery(html: string): string {
+    const businessName = this.input.businessName;
+    const figures = this.ownerPhotos
+      .map((photo, index) => {
+        const alt = photo.alt || `${businessName} — owner-supplied photo`;
+        return `<figure style="margin:0"><img src="{{PHOTO_${index + 1}}}" alt="${escapeHtml(alt)}" loading="lazy" decoding="async" style="width:100%;height:100%;aspect-ratio:4/3;object-fit:cover;display:block;border-radius:4px">${photo.alt ? `<figcaption style="margin-top:8px;font-size:12px;line-height:1.4;opacity:.65">${escapeHtml(photo.alt)}</figcaption>` : ""}</figure>`;
+      })
+      .join("");
+    const block = `<section aria-label="Photos of the business" style="max-width:1120px;margin:0 auto;padding:48px 20px"><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px">${figures}</div></section>`;
+    if (/<footer\b/i.test(html)) {
+      return html.replace(/<footer\b/i, `${block}\n<footer`);
+    }
+    if (/<\/main>/i.test(html)) {
+      return html.replace(/<\/main>/i, `${block}\n</main>`);
+    }
+    return html.replace(/<\/body>/i, `${block}\n</body>`);
+  }
+
+  private injectPageLinks(html: string, pages: SitePage[]): string {
+    if (!pages.length) return html;
+    if (pages.every((page) => html.includes(page.filename))) return html;
+    const links = pages
+      .map(
+        (page) =>
+          `<a href="${page.filename}" style="color:inherit;text-decoration:underline;text-underline-offset:3px">${escapeHtml(page.label)}</a>`,
+      )
+      .join(" · ");
+    const block = `<div style="max-width:1120px;margin:0 auto;padding:18px 20px 32px;font-size:13px;line-height:1.6;opacity:.7">More: ${links}</div>`;
+    return html.replace(/<\/body>/i, `${block}\n</body>`);
+  }
+
+  private pagePlan(): { filename: string; label: string }[] {
+    return getVertical(this.vertical).pages.map((page) => ({ ...page }));
+  }
+
   /* ── Location ───────────────────────────────────────────────────────────── */
 
   private async mapDetails(audit: AuditResult): Promise<MapDetails> {
@@ -1067,7 +1336,12 @@ Site excerpt (homepage plus mapped key subpages):
 ${this.siteText ? this.siteText.slice(0, 8000) : "(not available)"}
 
 Public evidence collected by the agent (most recent first):
-${this.digest()}
+${this.digest() || this.checkpointDigest}
+
+${playbookContext(this.vertical, this.season)}
+
+Live measurements of the current site (observed from the public page, not guessed):
+${this.measurementPrompt()}
 
 Scoring rubric:
 - seo: site findability, title/meta hygiene, mobile readiness, structured content, local SEO signals. If there is no site, score under 30. Do not reward a site merely for existing.
@@ -1121,7 +1395,7 @@ ${schema}${
       if (this.aborted()) return null;
       if (!parsed) throw new Error("The model returned unreadable JSON twice.");
 
-      const audit = this.normalize(parsed);
+      const audit = this.enrich(this.normalize(parsed));
       this.step(
         "synthesize",
         "done",
@@ -1139,10 +1413,28 @@ ${schema}${
         `The executive brief used Northstar's deterministic fallback because the model did not return a usable audit (${reason}).`,
       );
 
-      const audit = this.fallbackAudit(reason);
+      const audit = this.enrich(this.fallbackAudit(reason));
       this.step("synthesize", "done", "Heuristic brief (fallback)");
       return audit;
     }
+  }
+
+  private enrich(audit: AuditResult): AuditResult {
+    audit.measurements = this.measurements ?? undefined;
+    audit.photos = this.ownerPhotos.map(({ id, alt, thumb, mime }) => ({
+      id,
+      alt,
+      thumb,
+      mime,
+    }));
+    audit.playbook = {
+      vertical: this.vertical,
+      season: this.season,
+      label: this.playbookLabel(),
+    };
+    audit.images = this.images;
+    audit.warnings = [...this.warnings];
+    return audit;
   }
 
   private normalize(raw: Record<string, unknown>): AuditResult {
@@ -1380,9 +1672,14 @@ Old site text — the primary source for services, story, hours, address and voi
 ${this.siteText ? this.siteText.slice(0, 11000) : "(No usable site text. Build a smaller, honest site from the verified facts above.)"}
 
 Public evidence excerpts. These may include reviews and competitor pages. Use them only for facts about this business. A quotation is allowed only when the exact words appear below; otherwise paraphrase without quotation marks:
-${this.digest(6000) || "(none)"}
+${this.digest(6000) || this.checkpointDigest.slice(0, 6000) || "(none)"}
 
-Verified photos found on the business's own site and public profiles during this run. These are the only images you may use:
+${playbookContext(this.vertical, this.season)}
+
+Live measurements of the current site. Do not contradict them or invent numbers:
+${this.measurementPrompt()}
+
+Verified photos found on the business's own site and public profiles during this run. These are the only scraped images you may use:
 ${
   this.images.length
     ? this.images
@@ -1394,12 +1691,15 @@ ${
     : "(none — build with type, color and inline SVG only)"
 }
 
+Owner-supplied photos. These are verified by the owner and should be the first images used. Put the placeholder text exactly in the src attribute, for example <img src="{{PHOTO_1}}" ...>, and write a plain, accurate alt from the supplied hint:
+${this.ownerPhotoBlock()}
+
 Design direction selected for this business. Start here and push it toward the trade and town; do not fall back to a generic SaaS look:
 - Palette: ${direction.palette}
 - Type pairing: ${direction.type}
 - Layout motif: ${direction.layout}
 
-Write ONE complete, self-contained HTML5 document that replaces the current site.
+Write the homepage as one complete, self-contained HTML5 document. Northstar will also build the second-level pages listed below and package every page together. The homepage must be complete on its own.
 
 Hard requirements:
 1. Start with <!doctype html> and end with </html>. No markdown fences, no explanation. Aim for 350–600 lines.
@@ -1413,9 +1713,9 @@ Hard requirements:
    - Reviews: quote only exact text from the evidence above, with a first name and platform if those appear. If no exact quote exists, omit the testimonial section entirely. Never create a customer quote, star rating, review count or reviewer photo.
    - Social proof placement: a short reviews section after services, before the story; verified profile links in the footer. If there is no verified review text or profile, skip both. When a Google, Tripadvisor or Facebook profile URL appears in the evidence, link to that profile in plain text; never reproduce a star widget or review-count badge. Do not invent a platform logo or rating.
    - No contact form that goes nowhere. Use a verified tel: link and a maps link, or a plain visit block.
-   - Photos: use only the verified image URLs listed above. Never add a stock photo, a generated URL, a platform logo or a guessed image. Lead with the image that best shows the place or the work, then put at most three more in one strip; keep a product photo beside the service it belongs to. Do not caption a person unless the evidence names them. Every <img> needs an aspect-ratio wrapper or width/height, loading="lazy", decoding="async", referrerpolicy="no-referrer", a descriptive alt built from the evidence, and onerror="this.style.display='none'" so a blocked hotlink leaves a clean color block instead of a broken icon. Never run body copy across a busy photo without a solid scrim.
+   - Photos: use the owner-supplied placeholders first, then the verified image URLs listed above. Never add a stock photo, a generated URL, a platform logo or a guessed image. Lead with the image that best shows the place or the work, then put at most three more in one strip; keep a product photo beside the service it belongs to. Do not caption a person unless the evidence names them. Every <img> needs an aspect-ratio wrapper or width/height, loading="lazy", decoding="async", referrerpolicy="no-referrer", a descriptive alt built from the evidence or the owner hint, and onerror="this.style.display='none'" so a blocked hotlink leaves a clean color block instead of a broken icon. Never run body copy across a busy photo without a solid scrim.
    - If no verified image URL is listed, build the entire page with CSS gradients, inline SVG patterns, icon tiles and typography.
-7. Sections, in this order: business header, specific hero, verified proof strip (optional), 3–6 services taken from the old site, story, verified reviews (optional), hours/visit block with the map at the end, closing action, footer. No "Why choose us", no "Our values", no filler.
+7. Sections, in this order: business header, specific hero, verified proof strip (optional), 3–6 services taken from the old site, story, verified reviews (optional), hours/visit block with the map at the end, closing action, footer. Adapt the middle sections to the vertical playbook above; keep the header, hero, services, visit, closing action and footer. No "Why choose us", no "Our values", no filler.
 8. The hero must contain one concrete fact from the old site — a service, a street, a specialty, a year only if verified — plus a plain primary action (call, directions, or see services). Do not write "Welcome to", "Your trusted partner", "Experience the difference" or "Where quality meets".
 9. Visual craft: a palette derived from the business or trade, not the default dark-neon SaaS look; generous whitespace; crisp borders; one distinct typographic idea; subtle hover and scroll states. Use CSS/SVG texture rather than photos.
 
@@ -1430,13 +1730,14 @@ Design decisions before you write markup:
 12. Copy: specific, plain and human. No em-dash pileups, no rule-of-three lists, no negative parallelism, no trailing "-ing" commentary, no hype. Read it aloud; if a sentence could belong to any business, rewrite it.
 13. Identity and navigation belong to this business, not to Northstar:
    - The header carries this business's own name or wordmark, its town, and a call or directions action. Never show Northstar, "replacement build", audit scores, or any app chrome.
-   - Every nav item must point at a section that exists on this page, using a hash anchor (#services, #visit). Never link to a .html file, a path like /about, the old domain, or href="#".
+   - Every nav item must point at a section on this page (#services, #visit) or at one of the second-level files listed below. The second-level files are: ${this.pagePlan().map((page) => `${page.filename} (${page.label})`).join(", ")}. Never link to any other .html file, a path like /about, the old domain, or href="#". The homepage itself is index.html.
    - External links (maps, social profiles) need target="_blank" rel="noopener noreferrer".
    - The mobile menu must close after a link is tapped.
 14. Directions: close the page with the visit block, the map marker, and this exact directions link. Do not invent coordinates, an address, or another map embed.
    ${mapBlock}
    <a href="${mapLink}" target="_blank" rel="noopener noreferrer">Open in Google Maps</a>
    Never cover the map with a fixed element.
+15. Second-level pages: Northstar will create ${this.pagePlan().map((page) => `${page.filename} (${page.label})`).join(" and ")} after this homepage. Put those exact filenames in the nav or footer so a visitor can reach them. Do not duplicate their full content on the homepage; a short teaser is enough. Every page will share this palette, typography and header.
 
 ${COPY_RULES}
 
@@ -1448,8 +1749,7 @@ ${
 Return only the HTML document.`;
 
     const completion = await this.llm.complete({
-      system:
-        "You are Northstar's principal product designer and front-end engineer. You ship complete, accessible, single-file marketing sites with distinctive visual craft and real content. You output raw HTML only.",
+      system: SITE_SYSTEM_PROMPT,
       transcript: [{ role: "user", text: prompt }],
       maxTokens: 11_000,
       temperature: attempt > 0 ? 0.4 : 0.65,
@@ -1513,14 +1813,264 @@ Return only the HTML document.`;
       this.step("website", "done", "Fallback site rendered");
       return ensureSiteBasics(
         hardenSiteLinks(
-          fallbackSite({ ...audit, warnings: [...this.warnings] }, map),
+          this.preparePageHtml(
+            fallbackSite({ ...audit, warnings: [...this.warnings] }, map),
+            false,
+          ),
+          this.pagePlan().map((page) => page.filename),
         ),
       );
     }
 
     this.step("website", "done", "Replacement site rendered");
     this.log("Replacement website rendered in the preview.", "ok");
-    return ensureSiteBasics(hardenSiteLinks(installMap(html, map.block)));
+    let output = installMap(html, map.block);
+    output = this.preparePageHtml(output, true);
+    output = ensureSiteBasics(output);
+    return hardenSiteLinks(
+      output,
+      this.pagePlan().map((page) => page.filename),
+    );
+  }
+
+  private async generatePages(
+    audit: AuditResult,
+    homepage: string,
+  ): Promise<SitePage[]> {
+    const plan = this.pagePlan();
+    if (!plan.length) return [];
+
+    const remaining = TOTAL_BUDGET_MS - (Date.now() - this.startedAt);
+    if (remaining < 25_000) {
+      this.log(
+        "Skipped the second-level pages to stay inside the run's time budget.",
+        "warn",
+      );
+      return [];
+    }
+
+    const playbook = getVertical(this.vertical);
+    const direction = designDirection(audit.business);
+    const head = homepage.match(/<head\b[\s\S]*?<\/head>/i)?.[0]?.slice(0, 12_000) ?? "";
+    const header = homepage.match(/<header\b[\s\S]*?<\/header>/i)?.[0]?.slice(0, 5_000) ?? "";
+    const footer = homepage.match(/<footer\b[\s\S]*?<\/footer>/i)?.[0]?.slice(0, 5_000) ?? "";
+    const pageList = plan
+      .map((page) => `${page.filename} (${page.label})`)
+      .join(", ");
+
+    this.log(`Writing ${plan.map((page) => page.label).join(" and ")} pages…`);
+
+    const prompt = `Extend the finished homepage for ${audit.business.name} in ${audit.business.town}, Vermont into a small, coherent site.
+
+Business facts (verified):
+${JSON.stringify(
+      {
+        business: audit.business,
+        strengths: audit.strengths.slice(0, 4),
+        gaps: audit.gaps.slice(0, 4),
+      },
+      null,
+      2,
+    )}
+
+Old site text — the source for services, story, hours and voice:
+${this.siteText ? this.siteText.slice(0, 7_000) : "(not available)"}
+
+Public evidence excerpts. Use only facts about this business:
+${this.digest(5_000) || this.checkpointDigest.slice(0, 5_000) || "(none)"}
+
+${playbookContext(this.vertical, this.season)}
+
+Page guidance: ${playbook.pageGuidance}
+
+Design direction from the homepage:
+- Palette: ${direction.palette}
+- Type pairing: ${direction.type}
+- Layout motif: ${direction.layout}
+
+Owner-supplied photos. Use the placeholders exactly in src attributes; write plain, accurate alt text from the hints:
+${this.ownerPhotoBlock()}
+
+The homepage's head, header and footer are the visual source of truth. Reuse its fonts, colors, spacing, wordmark, navigation and footer, adapting only what the page needs:
+
+HEAD:
+${head || "(reuse the homepage's design language)"}
+
+HEADER:
+${header || "(reuse the homepage header)"}
+
+FOOTER:
+${footer || "(reuse the homepage footer)"}
+
+Create exactly these pages: ${pageList}.
+
+For each page output this exact shape:
+===PAGE:filename|Label===
+<!doctype html>
+...complete page...
+</html>
+===PAGE:filename|Label===
+...
+===END===
+
+Each page must:
+- Be a complete HTML5 document, roughly 160–320 lines, self-contained, starting with <!doctype html> and ending with </html>.
+- Reuse the homepage's <head> assets (Tailwind CDN, Google Fonts, Lucide if present) and its design tokens. Keep the same visual language; do not invent a second brand.
+- Carry the same header/nav and footer. Navigation must link to index.html and to the other generated files using the exact filenames ${plan.map((page) => page.filename).join(", ")}.
+- Contain only the content for that page. Link back to index.html#services, index.html#visit or the other page as appropriate.
+- Use only verified facts. Never invent services, prices, hours, people, reviews, awards, addresses or claims. Omit missing facts.
+- Never add a contact form that goes nowhere. Use only a verified tel:, mailto: or maps link.
+- Use the owner photos before any scraped image. Never add a stock photo or a guessed image URL.
+- Be accessible: one h1, descriptive alt text, visible focus styles, sufficient contrast, a skip link, and prefers-reduced-motion support.
+- Use the vertical's page focus: ${playbook.auditFocus.join("; ")}.
+
+${COPY_RULES}
+
+Return only the page blocks. No markdown fences, no commentary.`;
+
+    try {
+      const completion = await this.llm.complete({
+        system: SITE_SYSTEM_PROMPT,
+        transcript: [{ role: "user", text: prompt }],
+        maxTokens: 8_000,
+        temperature: 0.55,
+        signal: this.signal,
+      });
+      const blocks = extractPageBlocks(completion.text, plan);
+      if (!blocks.length) {
+        this.warn(
+          "The second-level pages came back unreadable; the build remains a complete one-page site.",
+        );
+        return [];
+      }
+      const generatedFilenames = [
+        "index.html",
+        ...blocks.map((page) => page.filename),
+      ];
+      return blocks.map((page) => ({
+        ...page,
+        html: ensureSiteBasics(
+          hardenSiteLinks(
+            this.preparePageHtml(page.html, false),
+            generatedFilenames,
+          ),
+        ),
+      }));
+    } catch (error) {
+      if (this.aborted()) return [];
+      if (isFatalProviderError(error)) throw error;
+      this.warn(
+        `The second-level pages could not be generated (${
+          error instanceof Error ? condense(error.message, 140) : "model error"
+        }). The homepage is still complete.`,
+      );
+      return [];
+    }
+  }
+
+  private async generateSite(audit: AuditResult): Promise<{
+    homepage: string;
+    pages: SitePage[];
+    quality: QualityReport;
+  } | null> {
+    let homepage = await this.generateWebsite(audit);
+    if (homepage === null || this.aborted()) return null;
+
+    const plan = this.pagePlan();
+    let subpages: SitePage[] = [];
+    try {
+      subpages = await this.generatePages(audit, homepage);
+    } catch (error) {
+      if (this.aborted()) return null;
+      if (isFatalProviderError(error)) throw error;
+      this.warn(
+        `Second-level pages were skipped: ${
+          error instanceof Error ? condense(error.message, 120) : "model error"
+        }`,
+      );
+    }
+
+    const generatedFilenames = [
+      "index.html",
+      ...subpages.map((page) => page.filename),
+    ];
+    const missingFilenames = plan
+      .map((page) => page.filename)
+      .filter((filename) => !generatedFilenames.includes(filename));
+    if (missingFilenames.length) {
+      homepage = removeMissingPages(homepage, missingFilenames);
+      subpages = subpages.map((page) => ({
+        ...page,
+        html: removeMissingPages(page.html, missingFilenames),
+      }));
+    }
+    if (subpages.length) {
+      homepage = this.injectPageLinks(homepage, subpages);
+      homepage = hardenSiteLinks(homepage, generatedFilenames);
+    }
+
+    const pages: SitePage[] = [
+      { filename: "index.html", label: "Home", html: homepage },
+      ...subpages,
+    ];
+    const quality = auditPages(pages);
+    if (quality.failed) {
+      this.warn(
+        `Quality checks found ${quality.failed} blocking accessibility or structure issue${
+          quality.failed === 1 ? "" : "s"
+        } across the generated pages. Review the checklist before publishing.`,
+      );
+    }
+    this.log(
+      `Built ${pages.length} page${pages.length === 1 ? "" : "s"}: ${pages
+        .map((page) => page.label)
+        .join(", ")}.`,
+      "ok",
+    );
+    return { homepage, pages, quality };
+  }
+
+  private applyResume(resume: AuditCheckpoint): void {
+    this.siteText = resume.siteText;
+    this.images = resume.images;
+    this.sources = new Map(
+      resume.sources.map((source) => [source.url, source.title]),
+    );
+    this.measurements = resume.measurements;
+    this.website = resume.business.website;
+    this.checkpointDigest = resume.digest;
+    this.town = resume.business.town || this.town;
+  }
+
+  private finished(
+    audit: AuditResult,
+    site: { homepage: string; pages: SitePage[]; quality: QualityReport },
+  ): AuditResult {
+    return {
+      ...audit,
+      websiteHtml: site.homepage,
+      pages: site.pages,
+      quality: site.quality,
+      measurements: this.measurements ?? undefined,
+      photos: this.ownerPhotos.map(({ id, alt, thumb, mime }) => ({
+        id,
+        alt,
+        thumb,
+        mime,
+      })),
+      images: this.images,
+      playbook: {
+        vertical: this.vertical,
+        season: this.season,
+        label: this.playbookLabel(),
+      },
+      warnings: [...this.warnings],
+      run: {
+        durationMs: Date.now() - this.startedAt,
+        phase: this.phase,
+        resumed: this.phase !== "full",
+      },
+    };
   }
 
   /* ── Run ────────────────────────────────────────────────────────────────── */
@@ -1538,15 +2088,58 @@ Return only the HTML document.`;
     this.log(
       "Scope: public business information only. No private, financial, or personal data.",
     );
-    if (!this.hasSearch) {
+    if (!this.hasSearch && this.phase !== "site") {
       this.warn(
         "No search key configured. Search-based research will be skipped; the run can still inspect a supplied website.",
       );
     }
 
     try {
+      if (this.phase === "site") {
+        const saved = this.resume?.audit;
+        if (!saved) {
+          throw new Error(
+            "The saved audit is missing. Start a new audit instead of retrying the site.",
+          );
+        }
+        this.applyResume(this.resume!);
+        this.emit({ type: "partial", data: saved });
+        this.log(
+          "Rebuilding the site from saved research, measurements and photos.",
+          "ok",
+        );
+        const site = await this.guard("website", () => this.generateSite(saved));
+        if (!site || this.aborted()) return;
+        this.emit({ type: "result", data: this.finished(saved, site) });
+        return;
+      }
+
+      if (this.phase === "synthesis") {
+        if (!this.resume) {
+          throw new Error(
+            "Saved research is missing. Start a new audit to run the research again.",
+          );
+        }
+        this.applyResume(this.resume);
+        this.step("scrape", "done", "Reused saved research");
+        this.step("social", "done", "Reused saved research");
+        this.step("competitors", "done", "Reused saved research");
+        this.log("Retrying the audit and site from saved research…");
+        const audit = await this.guard("synthesize", () => this.synthesize());
+        if (!audit || this.aborted()) return;
+        audit.warnings = [...this.warnings];
+        this.emit({ type: "partial", data: audit });
+        await this.notifyCheckpoint(audit);
+        const site = await this.guard("website", () => this.generateSite(audit));
+        if (!site || this.aborted()) return;
+        this.emit({ type: "result", data: this.finished(audit, site) });
+        return;
+      }
+
       await this.guard("scrape", () => this.locateWebsite());
       if (this.aborted()) return;
+
+      const measurement = this.collectMeasurements();
 
       await this.guard("social", () => this.researchReputation());
       if (this.aborted()) return;
@@ -1555,6 +2148,7 @@ Return only the HTML document.`;
       if (this.aborted()) return;
 
       await this.collectPhotos();
+      await measurement;
       if (this.aborted()) return;
       if (this.totalExpired()) {
         throw new Error(
@@ -1562,18 +2156,17 @@ Return only the HTML document.`;
         );
       }
 
+      await this.notifyCheckpoint();
+
       const audit = await this.guard("synthesize", () => this.synthesize());
       if (!audit || this.aborted()) return;
       audit.warnings = [...this.warnings];
       this.emit({ type: "partial", data: audit });
+      await this.notifyCheckpoint(audit);
 
-      const html = await this.guard("website", () => this.generateWebsite(audit));
-      if (html === null || this.aborted()) return;
-
-      this.emit({
-        type: "result",
-        data: { ...audit, websiteHtml: html, warnings: [...this.warnings] },
-      });
+      const site = await this.guard("website", () => this.generateSite(audit));
+      if (!site || this.aborted()) return;
+      this.emit({ type: "result", data: this.finished(audit, site) });
     } catch (error) {
       if (this.aborted()) return;
       throw error;

@@ -46,7 +46,7 @@ export function installMap(html: string, block: string): string {
  * This rewrites page links to on-page anchors, forces external links into a new
  * tab, and intercepts anchor clicks so navigation scrolls instead.
  */
-export function hardenSiteLinks(html: string): string {
+export function hardenSiteLinks(html: string, pageNames: string[] = []): string {
   const ids = new Set<string>();
   for (const match of html.matchAll(/\bid\s*=\s*["']([^"']+)["']/gi)) {
     ids.add(match[1]);
@@ -82,6 +82,11 @@ export function hardenSiteLinks(html: string): string {
       return `<a${attrs}>`;
     }
 
+    const pageName = href.replace(/^\.?\//, "").split(/[?#]/)[0];
+    if (pageNames.includes(pageName)) {
+      return `<a${rawAttrs} data-northstar-page="${escapeAttr(pageName)}">`;
+    }
+
     const slug = href
       .replace(/^\.?\//, "")
       .replace(/[?#].*$/, "")
@@ -106,6 +111,14 @@ document.addEventListener("click", function (event) {
   var href = link.getAttribute("href") || "";
   if (link.hasAttribute("data-inert") || href === "#") {
     event.preventDefault();
+    return;
+  }
+  var page = link.getAttribute("data-northstar-page");
+  if (page) {
+    if (window.parent && window.parent !== window) {
+      event.preventDefault();
+      parent.postMessage({ type: "northstar:navigate", page: page }, "*");
+    }
     return;
   }
   if (href.charAt(0) !== "#") return;

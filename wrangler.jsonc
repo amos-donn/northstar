@@ -10,5 +10,12 @@
   },
   "observability": {
     "enabled": true
-  }
+  },
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "northstar",
+      "database_id": "640ddccd-af8f-486c-8df8-3e92af442c22"
+    }
+  ]
 }

@@ -1,0 +1,505 @@
+import { normalizeUrl } from "./tools";
+import type {
+  MeasurementCheck,
+  PageSpeedSummary,
+  SiteMeasurements,
+} from "./types";
+
+const USER_AGENT =
+  "NorthstarAudit/1.0 (+https://northstar.amos-donn.workers.dev)";
+const HTML_LIMIT = 600_000;
+
+function withTimeout(ms: number, outer?: AbortSignal) {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), ms);
+  const onAbort = () => controller.abort();
+  if (outer) {
+    if (outer.aborted) controller.abort();
+    else outer.addEventListener("abort", onAbort, { once: true });
+  }
+  return {
+    signal: controller.signal,
+    cleanup: () => {
+      clearTimeout(timer);
+      outer?.removeEventListener("abort", onAbort);
+    },
+  };
+}
+
+async function get(
+  url: string,
+  init: RequestInit,
+  ms: number,
+  outer?: AbortSignal,
+): Promise<Response> {
+  const timeout = withTimeout(ms, outer);
+  try {
+    return await fetch(url, { ...init, signal: timeout.signal });
+  } finally {
+    timeout.cleanup();
+  }
+}
+
+function metaContent(html: string, name: string): string | null {
+  for (const match of html.matchAll(/<meta\b[^>]*>/gi)) {
+    const tag = match[0];
+    if (!new RegExp(`(?:name|property)\\s*=\\s*["']${name}["']`, "i").test(tag)) {
+      continue;
+    }
+    const content = tag.match(/content\s*=\s*["']([^"']*)["']/i)?.[1];
+    if (content !== undefined) return content.trim();
+  }
+  return null;
+}
+
+function check(
+  id: string,
+  label: string,
+  status: MeasurementCheck["status"],
+  detail: string,
+): MeasurementCheck {
+  return { id, label, status, detail };
+}
+
+function pageSpeedSummary(json: Record<string, any>): PageSpeedSummary | null {
+  const lighthouse = json?.lighthouseResult;
+  if (!lighthouse || typeof lighthouse !== "object") return null;
+
+  const score = (id: string) => {
+    const value = lighthouse?.categories?.[id]?.score;
+    return typeof value === "number" ? Math.round(value * 100) : null;
+  };
+  const audit = (id: string) => {
+    const value = lighthouse?.audits?.[id]?.numericValue;
+    return typeof value === "number" ? value : null;
+  };
+
+  const rawShot = lighthouse?.audits?.["final-screenshot"]?.details?.data;
+  const screenshot =
+    typeof rawShot === "string" && rawShot.length < 320_000
+      ? rawShot.startsWith("data:")
+        ? rawShot
+        : `data:image/jpeg;base64,${rawShot}`
+      : null;
+
+  const fieldLcp =
+    json?.loadingExperience?.metrics?.LARGEST_CONTENTFUL_PAINT_MS?.percentile;
+
+  return {
+    performance: score("performance"),
+    accessibility: score("accessibility"),
+    seo: score("seo"),
+    bestPractices: score("best-practices"),
+    lcpMs: audit("largest-contentful-paint"),
+    cls: audit("cumulative-layout-shift"),
+    tbtMs: audit("total-blocking-time"),
+    fcpMs: audit("first-contentful-paint"),
+    speedIndexMs: audit("speed-index"),
+    totalBytes: audit("total-byte-weight"),
+    fieldLcpMs: typeof fieldLcp === "number" ? Math.round(fieldLcp) : null,
+    screenshot,
+  };
+}
+
+async function fetchPageSpeed(
+  url: string,
+  outer?: AbortSignal,
+): Promise<PageSpeedSummary | null> {
+  const endpoint =
+    "https://www.googleapis.com/pagespeedonline/v5/runPagespeed" +
+    `?url=${encodeURIComponent(url)}&strategy=mobile` +
+    "&category=performance&category=accessibility&category=best-practices&category=seo";
+  const response = await get(
+    endpoint,
+    { headers: { Accept: "application/json" } },
+    48_000,
+    outer,
+  );
+  if (!response.ok) {
+    throw new Error(`PageSpeed Insights returned ${response.status}.`);
+  }
+  return pageSpeedSummary((await response.json()) as Record<string, any>);
+}
+
+async function dnsRecords(
+  domain: string,
+  type: "A" | "MX",
+): Promise<{ ok: boolean; count: number }> {
+  try {
+    const response = await get(
+      `https://cloudflare-dns.com/dns-query?name=${encodeURIComponent(domain)}&type=${type}`,
+      { headers: { Accept: "application/dns-json" } },
+      6_000,
+    );
+    if (!response.ok) return { ok: false, count: 0 };
+    const json = (await response.json()) as {
+      Answer?: { type?: number; data?: string }[];
+    };
+    const answers = Array.isArray(json.Answer) ? json.Answer : [];
+    return { ok: answers.length > 0, count: answers.length };
+  } catch {
+    return { ok: false, count: 0 };
+  }
+}
+
+function extractLinks(html: string, base: URL): string[] {
+  const seen = new Set<string>();
+  for (const match of html.matchAll(/<a\b[^>]*href\s*=\s*["']([^"']+)["']/gi)) {
+    const href = match[1].trim();
+    if (!href || href.startsWith("#") || /^(mailto:|tel:|javascript:)/i.test(href)) {
+      continue;
+    }
+    try {
+      const url = new URL(href, base);
+      if (url.hostname !== base.hostname) continue;
+      url.hash = "";
+      seen.add(url.toString());
+    } catch {
+      /* ignore malformed links */
+    }
+    if (seen.size >= 4) break;
+  }
+  return [...seen].slice(0, 3);
+}
+
+async function brokenLinks(links: string[], outer?: AbortSignal) {
+  let checked = 0;
+  let bad = 0;
+  await Promise.all(
+    links.map(async (link) => {
+      checked += 1;
+      try {
+        const response = await get(
+          link,
+          { method: "HEAD", headers: { "User-Agent": USER_AGENT } },
+          5_000,
+          outer,
+        );
+        if (response.status === 405) return;
+        if (response.status >= 400) bad += 1;
+      } catch {
+        bad += 1;
+      }
+    }),
+  );
+  return { checked, bad };
+}
+
+export interface MeasurementEvidence {
+  label: string;
+  detail: string;
+}
+
+export function measurementEvidence(
+  measurements: SiteMeasurements | null | undefined,
+): MeasurementEvidence[] {
+  if (!measurements) return [];
+  const evidence: MeasurementEvidence[] = [];
+  const speed = measurements.pageSpeed;
+  if (speed) {
+    evidence.push({
+      label: "PageSpeed Insights",
+      detail: [
+        speed.performance !== null ? `performance ${speed.performance}/100` : null,
+        speed.accessibility !== null
+          ? `accessibility ${speed.accessibility}/100`
+          : null,
+        speed.seo !== null ? `SEO ${speed.seo}/100` : null,
+        speed.lcpMs !== null ? `LCP ${(speed.lcpMs / 1000).toFixed(1)}s` : null,
+        speed.cls !== null ? `CLS ${speed.cls.toFixed(3)}` : null,
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    });
+  }
+  if (measurements.statusCode !== null) {
+    evidence.push({
+      label: "Homepage response",
+      detail: `${measurements.statusCode}${measurements.https ? " · HTTPS" : " · no HTTPS"}`,
+    });
+  }
+  for (const item of measurements.checks) {
+    if (item.status === "fail") {
+      evidence.push({ label: item.label, detail: item.detail });
+    }
+  }
+  return evidence.slice(0, 10);
+}
+
+export async function measureSite(
+  rawUrl: string,
+  outer?: AbortSignal,
+): Promise<SiteMeasurements> {
+  const normalized = normalizeUrl(rawUrl);
+  const notes: string[] = [];
+  const startedUrl = normalized ?? rawUrl;
+  let finalUrl = startedUrl;
+  let reachable = false;
+  let statusCode: number | null = null;
+  let https = startedUrl.startsWith("https://");
+  let html = "";
+  let headers: Headers | null = null;
+
+  const speedPromise = fetchPageSpeed(startedUrl, outer).catch((error) => {
+    notes.push(
+      `PageSpeed Insights was unavailable (${error instanceof Error ? error.message : "network error"}).`,
+    );
+    return null;
+  });
+
+  let fetchError = "";
+  try {
+    const response = await get(
+      startedUrl,
+      {
+        headers: {
+          "User-Agent": USER_AGENT,
+          Accept: "text/html,application/xhtml+xml",
+        },
+        redirect: "follow",
+      },
+      15_000,
+      outer,
+    );
+    statusCode = response.status;
+    finalUrl = response.url || startedUrl;
+    https = finalUrl.startsWith("https://");
+    reachable = response.status >= 200 && response.status < 400;
+    headers = response.headers;
+    html = (await response.text()).slice(0, HTML_LIMIT);
+  } catch (error) {
+    fetchError =
+      error instanceof Error ? error.message : "The homepage could not be fetched.";
+    notes.push(`Homepage fetch failed: ${fetchError}`);
+  }
+
+  const pageSpeed = await speedPromise;
+  const checks: MeasurementCheck[] = [];
+
+  checks.push(
+    check(
+      "reachable",
+      "Homepage responds",
+      reachable ? "pass" : "fail",
+      reachable
+        ? `Returned ${statusCode} from ${finalUrl}.`
+        : fetchError || `Returned ${statusCode ?? "no response"}.`,
+    ),
+  );
+  checks.push(
+    check(
+      "https",
+      "HTTPS",
+      https ? "pass" : "fail",
+      https ? "The final URL uses HTTPS." : "The final URL is not served over HTTPS.",
+    ),
+  );
+
+  if (html) {
+    const title = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i)?.[1]?.trim() ?? "";
+    const description = metaContent(html, "description");
+    const viewport = metaContent(html, "viewport");
+    const ogImage = metaContent(html, "og:image");
+    const h1s = [...html.matchAll(/<h1\b/gi)].length;
+    const lang = /<html\b[^>]*\blang\s*=/i.test(html);
+    const canonical = /<link\b[^>]*rel\s*=\s*["'][^"']*canonical/i.test(html);
+    const structured = /application\/ld\+json/i.test(html);
+    const images = [...html.matchAll(/<img\b[^>]*>/gi)].map((match) => match[0]);
+    const missingAlt = images.filter(
+      (tag) => !/\balt\s*=\s*["'][^"']*["']/i.test(tag),
+    ).length;
+    const forms = [...html.matchAll(/<form\b[^>]*>/gi)].map((match) => match[0]);
+    const deadForms = forms.filter(
+      (tag) => !/\baction\s*=\s*["'][^"']+["']/i.test(tag) || /\baction\s*=\s*["']#["']/i.test(tag),
+    ).length;
+
+    checks.push(
+      check(
+        "title",
+        "Page title",
+        title.length >= 12 && title.length <= 70 ? "pass" : "warn",
+        title ? `“${title.slice(0, 90)}” (${title.length} chars).` : "No title tag.",
+      ),
+    );
+    checks.push(
+      check(
+        "description",
+        "Meta description",
+        description && description.length >= 50 && description.length <= 170
+          ? "pass"
+          : "warn",
+        description
+          ? `${description.length} characters.`
+          : "No meta description; search results will be written for you.",
+      ),
+    );
+    checks.push(
+      check(
+        "viewport",
+        "Mobile viewport",
+        viewport ? "pass" : "fail",
+        viewport ? "A viewport meta tag is present." : "No viewport tag; phones will zoom out.",
+      ),
+    );
+    checks.push(
+      check(
+        "h1",
+        "One clear H1",
+        h1s === 1 ? "pass" : "warn",
+        `${h1s} H1 element${h1s === 1 ? "" : "s"}.`,
+      ),
+    );
+    checks.push(
+      check(
+        "alt",
+        "Image alt text",
+        images.length === 0 || missingAlt === 0 ? "pass" : "warn",
+        images.length === 0
+          ? "No content images on the homepage."
+          : `${missingAlt} of ${images.length} images lack an alt attribute.`,
+      ),
+    );
+    checks.push(
+      check(
+        "structured",
+        "Local business schema",
+        structured ? "pass" : "warn",
+        structured
+          ? "JSON-LD structured data is present."
+          : "No JSON-LD found; local search has less to work with.",
+      ),
+    );
+    checks.push(
+      check(
+        "social",
+        "Social share image",
+        ogImage ? "pass" : "warn",
+        ogImage ? "An og:image is present." : "No og:image; shared links may look bare.",
+      ),
+    );
+    checks.push(
+      check(
+        "canonical",
+        "Canonical URL",
+        canonical ? "pass" : "warn",
+        canonical ? "A canonical link is present." : "No canonical link found.",
+      ),
+    );
+    checks.push(
+      check(
+        "lang",
+        "Page language",
+        lang ? "pass" : "warn",
+        lang ? "The html element declares a language." : "The html element has no lang.",
+      ),
+    );
+    checks.push(
+      check(
+        "forms",
+        "Contact forms",
+        forms.length === 0 || deadForms === 0 ? "pass" : "fail",
+        forms.length === 0
+          ? "No contact form; visitors need a phone or email path."
+          : deadForms
+            ? `${deadForms} form${deadForms === 1 ? "" : "s"} post nowhere (missing or # action).`
+            : "Forms post to a real action.",
+      ),
+    );
+
+    const headersList = headers;
+    if (headersList) {
+      checks.push(
+        check(
+          "hsts",
+          "HSTS header",
+          headersList.has("strict-transport-security") ? "pass" : "warn",
+          headersList.has("strict-transport-security")
+            ? "HSTS is set."
+            : "No HSTS header; HTTPS is not pinned in the browser.",
+        ),
+      );
+      checks.push(
+        check(
+          "csp",
+          "Content Security Policy",
+          headersList.has("content-security-policy") ? "pass" : "warn",
+          headersList.has("content-security-policy")
+            ? "A CSP header is set."
+            : "No Content-Security-Policy header.",
+        ),
+      );
+    }
+
+    try {
+      const links = extractLinks(html, new URL(finalUrl));
+      if (links.length) {
+        const result = await brokenLinks(links, outer);
+        checks.push(
+          check(
+            "links",
+            "Sampled internal links",
+            result.bad === 0 ? "pass" : "warn",
+            result.checked
+              ? `${result.checked - result.bad} of ${result.checked} sampled links responded.`
+              : "No internal links to sample.",
+          ),
+        );
+      }
+    } catch {
+      /* malformed base URL */
+    }
+  } else {
+    checks.push(
+      check(
+        "source",
+        "Homepage HTML",
+        "unknown",
+        "The raw homepage could not be inspected, so on-page checks were skipped.",
+      ),
+    );
+  }
+
+  try {
+    const domain = new URL(finalUrl).hostname;
+    const [a, mx] = await Promise.all([
+      dnsRecords(domain, "A"),
+      dnsRecords(domain, "MX"),
+    ]);
+    checks.push(
+      check(
+        "dns",
+        "Domain resolves",
+        a.ok ? "pass" : "fail",
+        a.ok ? `${a.count} A record${a.count === 1 ? "" : "s"} for ${domain}.` : `No A record found for ${domain}.`,
+      ),
+    );
+    checks.push(
+      check(
+        "mx",
+        "Email records",
+        mx.ok ? "pass" : "warn",
+        mx.ok
+          ? `${mx.count} MX record${mx.count === 1 ? "" : "s"} found.`
+          : "No MX record; mail to this domain may not be delivered.",
+      ),
+    );
+  } catch {
+    /* ignore */
+  }
+
+  if (pageSpeed) {
+    notes.push("PageSpeed scores were measured with Google Lighthouse on a mobile profile.");
+  }
+
+  return {
+    url: startedUrl,
+    finalUrl,
+    checkedAt: new Date().toISOString(),
+    reachable,
+    statusCode,
+    https,
+    pageSpeed,
+    checks,
+    notes,
+  };
+}

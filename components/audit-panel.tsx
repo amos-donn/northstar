@@ -7,7 +7,7 @@ import {
   Copy,
   Download,
   Loader2,
-  RefreshCw,
+  Plus,
   Table2,
 } from "lucide-react";
 import type { AuditResult } from "@/lib/types";
@@ -124,12 +124,12 @@ export function AuditPanel({
   audit,
   running,
   halted,
-  onLoadDemo,
+  onStartNew,
 }: {
   audit: AuditResult | null;
   running: boolean;
   halted: boolean;
-  onLoadDemo: () => void;
+  onStartNew: () => void;
 }) {
   const notify = useToast();
   const [tab, setTab] = useState<"brief" | "competitors">("brief");
@@ -185,10 +185,10 @@ export function AuditPanel({
       onSelect: copyCsv,
     },
     {
-      label: "Load Vermont demo",
-      icon: RefreshCw,
+      label: "Start a new audit",
+      icon: Plus,
       disabled: running,
-      onSelect: onLoadDemo,
+      onSelect: onStartNew,
     },
   ];
 
@@ -246,14 +246,14 @@ export function AuditPanel({
                 index={halted ? "Run halted" : "No audit"}
                 title={halted ? "The run stopped before a brief." : "Nothing on the desk yet."}
                 action={
-                  <Button variant="secondary" size="sm" onClick={onLoadDemo}>
-                    Load the Vermont demo
+                  <Button variant="secondary" size="sm" onClick={onStartNew}>
+                    Start a new audit
                   </Button>
                 }
               >
                 {halted
-                  ? "Check the message above, confirm your provider key, then run again. The demo dataset is always available."
-                  : "Run an audit to produce a prioritized brief and a three-competitor benchmark. The demo loads a complete Vermont example instantly."}
+                  ? "Check the message above, confirm your provider key, then retry the site or start a new audit. Saved research is kept."
+                  : "Run an audit to produce a prioritized brief and a three-competitor benchmark. Everything is saved with the audit."}
               </EmptyState>
             </div>
           )
@@ -544,8 +544,8 @@ export function AuditPanel({
                 index="No matrix"
                 title="No competitor evidence yet."
                 action={
-                  <Button variant="secondary" size="sm" onClick={onLoadDemo}>
-                    Load the demo matrix
+                  <Button variant="secondary" size="sm" onClick={onStartNew}>
+                    Start a new audit
                   </Button>
                 }
               >

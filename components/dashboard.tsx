@@ -965,7 +965,9 @@ function DashboardInner() {
               audit={audit}
               running={running}
               halted={halted}
-              onLoadDemo={loadDemo}
+              onStartNew={() => {
+                void loadDemo();
+              }}
             />
             <PreviewPanel
               audit={audit}

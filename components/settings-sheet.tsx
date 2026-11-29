@@ -37,7 +37,7 @@ type TestState =
   | { state: "ok"; latency: number; model: string }
   | { state: "error"; message: string };
 
-function SecretInput({
+export function SecretInput({
   value,
   onChange,
   placeholder,

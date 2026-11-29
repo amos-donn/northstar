@@ -9,10 +9,32 @@ export type StepStatus = "pending" | "active" | "done" | "error";
 export type LogLevel = "info" | "tool" | "ok" | "warn" | "error";
 export type Impact = "high" | "medium" | "low";
 
+export type BusinessVertical =
+  | "restaurant"
+  | "lodging"
+  | "retail"
+  | "trades"
+  | "professional"
+  | "food"
+  | "other";
+
+export type BusinessSeason =
+  | "year_round"
+  | "foliage"
+  | "ski"
+  | "summer"
+  | "spring"
+  | "holiday";
+
+export type RunPhase = "full" | "synthesis" | "site";
+export type AuditStatus = "queued" | "running" | "complete" | "error";
+
 export interface AuditInput {
   businessName: string;
   town: string;
   websiteUrl?: string;
+  vertical?: BusinessVertical;
+  season?: BusinessSeason;
 }
 
 export interface BusinessProfile {
@@ -60,6 +82,84 @@ export interface SiteImage {
   source: string;
 }
 
+export interface OwnerPhotoMeta {
+  id: string;
+  alt: string;
+  /** Small data URL used for the audit workspace. */
+  thumb: string;
+  mime: string;
+}
+
+export interface OwnerPhoto extends OwnerPhotoMeta {
+  /** Base64 payload without the data: prefix. */
+  data: string;
+}
+
+export interface SitePage {
+  filename: string;
+  label: string;
+  html: string;
+}
+
+export type MeasurementStatus = "pass" | "warn" | "fail" | "unknown";
+
+export interface MeasurementCheck {
+  id: string;
+  label: string;
+  status: MeasurementStatus;
+  detail: string;
+}
+
+export interface PageSpeedSummary {
+  performance: number | null;
+  accessibility: number | null;
+  seo: number | null;
+  bestPractices: number | null;
+  lcpMs: number | null;
+  cls: number | null;
+  tbtMs: number | null;
+  fcpMs: number | null;
+  speedIndexMs: number | null;
+  totalBytes: number | null;
+  fieldLcpMs: number | null;
+  screenshot: string | null;
+}
+
+export interface SiteMeasurements {
+  url: string;
+  finalUrl: string;
+  checkedAt: string;
+  reachable: boolean;
+  statusCode: number | null;
+  https: boolean;
+  pageSpeed: PageSpeedSummary | null;
+  checks: MeasurementCheck[];
+  notes: string[];
+}
+
+export type QualityStatus = "pass" | "warn" | "fail";
+
+export interface QualityCheck {
+  id: string;
+  label: string;
+  status: QualityStatus;
+  detail: string;
+}
+
+export interface PageQuality {
+  filename: string;
+  label: string;
+  checks: QualityCheck[];
+  fixes: string[];
+}
+
+export interface QualityReport {
+  pages: PageQuality[];
+  passed: number;
+  warnings: number;
+  failed: number;
+}
+
 export interface AuditResult {
   business: BusinessProfile;
   scores: AuditScores;
@@ -70,6 +170,20 @@ export interface AuditResult {
   executiveBrief: string;
   websiteHtml: string;
   images?: SiteImage[];
+  photos?: OwnerPhotoMeta[];
+  pages?: SitePage[];
+  measurements?: SiteMeasurements;
+  quality?: QualityReport;
+  playbook?: {
+    vertical: BusinessVertical;
+    season: BusinessSeason;
+    label: string;
+  };
+  run?: {
+    durationMs: number;
+    phase: RunPhase;
+    resumed: boolean;
+  };
   sources: SourceRef[];
   warnings?: string[];
   generatedAt: string;
@@ -78,12 +192,48 @@ export interface AuditResult {
   model?: string;
 }
 
+export interface AuditCheckpoint {
+  business: BusinessProfile;
+  siteText: string;
+  digest: string;
+  images: SiteImage[];
+  sources: SourceRef[];
+  measurements: SiteMeasurements | null;
+  audit?: AuditResult;
+}
+
+export interface AuditSummary {
+  id: string;
+  createdAt: number;
+  updatedAt: number;
+  status: AuditStatus;
+  businessName: string;
+  town: string;
+  websiteUrl: string | null;
+  vertical: BusinessVertical;
+  season: BusinessSeason;
+  provider: string;
+  model: string;
+  overall: number | null;
+  error: string | null;
+}
+
+export interface AuditDetail extends AuditSummary {
+  input: AuditInput;
+  result: AuditResult | null;
+  pages: SitePage[];
+  photos: OwnerPhotoMeta[];
+  hasResearch: boolean;
+  hasResult: boolean;
+}
+
 export type StreamEvent =
   | { type: "meta"; provider: string; model: string }
   | { type: "step"; id: StepId; status: StepStatus; detail?: string }
   | { type: "log"; text: string; level?: LogLevel }
   | { type: "partial"; data: AuditResult }
   | { type: "html"; chunk: string; reset?: boolean }
+  | { type: "measure"; data: SiteMeasurements }
   | { type: "result"; data: AuditResult }
   | { type: "ping" }
   | { type: "error"; message: string };
@@ -117,7 +267,7 @@ export const STEP_DEFS: StepDef[] = [
   },
   {
     id: "website",
-    label: "Generate & render upgraded responsive website",
+    label: "Generate the replacement site and its service pages",
     short: "New website",
   },
 ];
