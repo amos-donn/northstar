@@ -5,7 +5,7 @@
   "description": "Northstar — autonomous digital-presence audits and instant website generation for Vermont small businesses.",
   "scripts": {
     "dev": "next dev",
-    "build": "next build",
+    "build": "next build && opennextjs-cloudflare build --skipNextBuild",
     "start": "next start",
     "typecheck": "tsc --noEmit",
     "preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
