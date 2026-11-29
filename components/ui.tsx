@@ -488,24 +488,32 @@ function useDismiss(
         triggerRef.current?.focus();
       }
     };
-    const onViewportChange = () => close();
+    const onResize = () => close();
+    const onScroll = (event: Event) => {
+      // The panel scrolls itself when a long option list is focused or
+      // browsed. Treat its own scroll as internal, not as the page moving.
+      const target = event.target;
+      if (target instanceof Node && panelRef.current?.contains(target)) return;
+      close();
+    };
 
     document.addEventListener("mousedown", onPointerDown);
     document.addEventListener("keydown", onKeyDown);
-    window.addEventListener("resize", onViewportChange);
-    window.addEventListener("scroll", onViewportChange, true);
+    window.addEventListener("resize", onResize);
+    window.addEventListener("scroll", onScroll, true);
 
     return () => {
       document.removeEventListener("mousedown", onPointerDown);
       document.removeEventListener("keydown", onKeyDown);
-      window.removeEventListener("resize", onViewportChange);
-      window.removeEventListener("scroll", onViewportChange, true);
+      window.removeEventListener("resize", onResize);
+      window.removeEventListener("scroll", onScroll, true);
     };
   }, [open, close, panelRef, triggerRef]);
 }
 
 function useMenuKeyboard(
   open: boolean,
+  close: () => void,
   panelRef: React.RefObject<HTMLDivElement | null>,
   triggerRef: React.RefObject<HTMLButtonElement | null>,
 ) {
@@ -514,7 +522,7 @@ function useMenuKeyboard(
     const timer = setTimeout(() => {
       panelRef.current
         ?.querySelector<HTMLButtonElement>('[role="menuitem"]:not([disabled])')
-        ?.focus();
+        ?.focus({ preventScroll: true });
     }, 30);
 
     return () => clearTimeout(timer);
@@ -525,7 +533,8 @@ function useMenuKeyboard(
     if (!panel) return;
 
     if (event.key === "Tab") {
-      triggerRef.current?.focus();
+      close();
+      triggerRef.current?.focus({ preventScroll: true });
       return;
     }
 
@@ -581,7 +590,7 @@ export function Menu({
   const close = () => setOpen(false);
 
   useDismiss(open, close, panelRef, triggerRef);
-  const onKeyDown = useMenuKeyboard(open, panelRef, triggerRef);
+  const onKeyDown = useMenuKeyboard(open, close, panelRef, triggerRef);
 
   const approxHeight = actions.reduce(
     (total, action) => total + (action === "separator" ? 9 : 34),
@@ -721,7 +730,7 @@ export function Select({
     const timer = setTimeout(() => {
       panelRef.current
         ?.querySelector<HTMLButtonElement>('[role="option"][aria-selected="true"]')
-        ?.focus();
+        ?.focus({ preventScroll: true });
     }, 30);
     return () => clearTimeout(timer);
   }, [open, panelRef]);
@@ -748,7 +757,8 @@ export function Select({
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (!panelRef.current) return;
     if (event.key === "Tab") {
-      triggerRef.current?.focus();
+      close();
+      triggerRef.current?.focus({ preventScroll: true });
       return;
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
