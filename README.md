@@ -28,7 +28,7 @@ A saved audit also exposes **Retry synthesis** and **Retry website** when a run 
 
 ## What a run produces
 
-**Real measurements, not guesses.** The audit fetches the homepage and records the final URL, status code, HTTPS, response headers, DNS A/MX records, sampled internal links, and on-page checks (title, description, viewport, H1s, image alt text, structured data, social image, canonical, form actions). Google PageSpeed Insights adds mobile Lighthouse scores for performance, accessibility, SEO and best practices, plus LCP, CLS, TBT, FCP, Speed Index, page weight, and a field-data LCP when available. If PageSpeed is unavailable, the run continues and says so. Every number is shown in the workspace with its source.
+**Real measurements, not guesses.** The audit fetches the homepage and records the final URL, status code, HTTPS, response headers, DNS A/MX records, sampled internal links, and on-page checks (title, description, viewport, H1s, image alt text, structured data, social image, canonical, form actions). Google PageSpeed Insights adds mobile Lighthouse scores for performance, accessibility, SEO and best practices, plus LCP, CLS, TBT, FCP, Speed Index, page weight, and a field-data LCP when available. If PageSpeed is unavailable, the run continues and says so. Set `PAGESPEED_API_KEY` so Google does not return 429 from the Worker's shared anonymous quota. Every number is shown in the workspace with its source.
 
 **A full review sweep.** Reputation research checks a fixed platform matrix rather than leaving coverage to the model: Google Business Profile and Google reviews, Facebook, Instagram, Tripadvisor, Yelp, Better Business Bureau, Nextdoor, Yellow Pages, Birdeye, Chamber of Commerce, Foursquare, Trustpilot, Manta and MapQuest, plus vertical sites such as OpenTable, Resy, Untappd, Airbnb, Vrbo, Booking.com, Expedia, Angi, HomeAdvisor, Houzz, Thumbtack, Porch, Healthgrades, Zocdoc, Psychology Today, Avvo, RateMDs and LocalHarvest. Each query is logged, results and exact snippets feed synthesis, and up to two profile pages are extracted for exact review text. A platform marked “none” means it was checked with no public result; it is never treated as proof that no reviews exist.
 
@@ -177,7 +177,7 @@ npm run build
 npm run deploy
 ```
 
-The Worker needs a D1 database bound as **`DB`**. `wrangler.jsonc` pins the existing `northstar` database by name and `database_id`; update both if you deploy this under another Cloudflare account. Research API keys can be set as Worker secrets (`FIRECRAWL_API_KEY`, `TAVILY_API_KEY`, `JINA_API_KEY`) as shared fallbacks. AI provider keys are never environment variables — they stay in the visitor's browser.
+The Worker needs a D1 database bound as **`DB`**. `wrangler.jsonc` pins the existing `northstar` database by name and `database_id`; update both if you deploy this under another Cloudflare account. Research API keys can be set as Worker secrets (`FIRECRAWL_API_KEY`, `TAVILY_API_KEY`, `JINA_API_KEY`) as shared fallbacks. Google PageSpeed also needs a server key to avoid its shared anonymous 429 quota: enable the PageSpeed Insights API in Google Cloud, create an API key, and set it as the Worker secret `PAGESPEED_API_KEY`. AI provider keys are never environment variables — they stay in the visitor's browser.
 
 ## Design system
 

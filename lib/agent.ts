@@ -1293,8 +1293,12 @@ Use these exact values when they matter. Never contradict a measured number or i
           "ok",
         );
       } else {
+        const note = measurements.notes.find((item) =>
+          item.startsWith("PageSpeed Insights"),
+        );
         this.log(
-          "Live page checks completed; PageSpeed Insights was unavailable for this URL.",
+          note ??
+            "Live page checks completed; PageSpeed Insights was unavailable for this URL.",
           "warn",
         );
       }

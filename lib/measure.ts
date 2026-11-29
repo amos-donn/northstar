@@ -101,24 +101,75 @@ function pageSpeedSummary(json: Record<string, any>): PageSpeedSummary | null {
   };
 }
 
+const PAGE_SPEED_TIMEOUT = 48_000;
+const PAGE_SPEED_RETRY_DELAY = 1_200;
+const PAGE_SPEED_CATEGORIES = [
+  "performance",
+  "accessibility",
+  "best-practices",
+  "seo",
+];
+
+function pageSpeedKey(): string {
+  return process.env.PAGESPEED_API_KEY?.trim() ?? "";
+}
+
+function pageSpeedEndpoint(url: string, key: string): string {
+  const params = new URLSearchParams({ url, strategy: "mobile" });
+  for (const category of PAGE_SPEED_CATEGORIES) {
+    params.append("category", category);
+  }
+  if (key) params.set("key", key);
+  return `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?${params.toString()}`;
+}
+
+function pageSpeedError(status: number, hasKey: boolean): Error {
+  if (status === 429) {
+    return hasKey
+      ? new Error(
+          "PageSpeed Insights rate limit reached (429). Check the API key's quota and retry.",
+        )
+      : new Error(
+          "PageSpeed Insights returned 429 because this server's anonymous quota is exhausted. Add PAGESPEED_API_KEY to the Worker secrets.",
+        );
+  }
+  return new Error(`PageSpeed Insights returned ${status}.`);
+}
+
 async function fetchPageSpeed(
   url: string,
   outer?: AbortSignal,
 ): Promise<PageSpeedSummary | null> {
-  const endpoint =
-    "https://www.googleapis.com/pagespeedonline/v5/runPagespeed" +
-    `?url=${encodeURIComponent(url)}&strategy=mobile` +
-    "&category=performance&category=accessibility&category=best-practices&category=seo";
-  const response = await get(
-    endpoint,
-    { headers: { Accept: "application/json" } },
-    48_000,
-    outer,
-  );
-  if (!response.ok) {
-    throw new Error(`PageSpeed Insights returned ${response.status}.`);
+  const key = pageSpeedKey();
+  const endpoint = pageSpeedEndpoint(url, key);
+  const init = { headers: { Accept: "application/json" } };
+
+  let response = await get(endpoint, init, PAGE_SPEED_TIMEOUT, outer);
+  if (response.status === 429) {
+    // PageSpeed's anonymous quota is shared by the Worker's egress IPs, so a
+    // first 429 is often permanent. With a key, a short retry can still clear
+    // a per-minute limit without stalling the audit.
+    const retryAfter = Number(response.headers.get("retry-after"));
+    const delay =
+      Number.isFinite(retryAfter) && retryAfter > 0
+        ? Math.min(4_000, retryAfter * 1_000)
+        : PAGE_SPEED_RETRY_DELAY;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    if (outer?.aborted) throw new Error("The run was stopped.");
+    response = await get(endpoint, init, PAGE_SPEED_TIMEOUT, outer);
   }
-  return pageSpeedSummary((await response.json()) as Record<string, any>);
+
+  if (!response.ok) {
+    throw pageSpeedError(response.status, Boolean(key));
+  }
+
+  const summary = pageSpeedSummary(
+    (await response.json()) as Record<string, any>,
+  );
+  if (!summary) {
+    throw new Error("PageSpeed Insights returned no Lighthouse result.");
+  }
+  return summary;
 }
 
 async function dnsRecords(
