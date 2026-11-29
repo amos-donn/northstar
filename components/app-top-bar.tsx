@@ -6,14 +6,22 @@ export function AppTopBar({
   back,
   title,
   actions,
+  wide = false,
 }: {
   back?: { href: string; label: string };
   title?: string;
   actions?: ReactNode;
+  wide?: boolean;
 }) {
   return (
     <header className="sticky top-0 z-40 border-b border-white/[0.07] bg-[#09090B]/95">
-      <div className="mx-auto flex h-[58px] w-full max-w-[1240px] items-center justify-between gap-4 px-4 sm:px-7">
+      <div
+        className={`mx-auto flex h-[58px] w-full items-center justify-between gap-4 ${
+          wide
+            ? "max-w-[1600px] px-3 sm:px-5 lg:px-6"
+            : "max-w-[1240px] px-4 sm:px-7"
+        }`}
+      >
         <div className="flex min-w-0 items-center gap-3">
           {back ? (
             <>

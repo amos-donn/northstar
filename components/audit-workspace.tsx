@@ -641,6 +641,7 @@ function WorkspaceInner({ id }: { id: string }) {
       <Ambient />
 
       <AppTopBar
+        wide
         back={{ href: "/dashboard", label: "Dashboard" }}
         title={record.businessName}
         actions={
@@ -662,7 +663,7 @@ function WorkspaceInner({ id }: { id: string }) {
         }
       />
 
-      <main className="mx-auto w-full max-w-[1240px] px-5 pb-16 pt-7 sm:px-7 sm:pt-9">
+      <main className="mx-auto w-full max-w-[1600px] px-3 pb-16 pt-6 sm:px-5 sm:pt-8 lg:px-6">
         <section className="panel overflow-hidden">
           <div className="px-4 py-5 sm:px-5">
             <div className="flex flex-wrap items-start justify-between gap-4">
@@ -935,7 +936,7 @@ function WorkspaceInner({ id }: { id: string }) {
         ) : null}
 
         {audit ? (
-          <div className="mt-3 grid min-h-0 gap-3 xl:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
+          <div className="mt-3 flex flex-col gap-3">
             <AuditPanel
               audit={audit}
               running={running}

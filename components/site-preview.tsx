@@ -1,19 +1,13 @@
 "use client";
 
-import {
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type CSSProperties,
-} from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  ChevronDown,
   Copy,
   Download,
   ExternalLink,
-  Lock,
+  FileDown,
   MapPin,
   Monitor,
   PanelsTopLeft,
@@ -47,10 +41,7 @@ export function SitePreview({
   const [view, setView] = useState<View>("preview");
   const [viewport, setViewport] = useState<Viewport>("desktop");
   const [selected, setSelected] = useState("index.html");
-  const [width, setWidth] = useState<number | null>(null);
   const [frameKey, setFrameKey] = useState(0);
-  const [availableWidth, setAvailableWidth] = useState(720);
-  const frameRef = useRef<HTMLDivElement>(null);
 
   const available = useMemo<SitePage[]>(() => {
     if (audit?.pages?.length) return audit.pages;
@@ -72,16 +63,6 @@ export function SitePreview({
   const html = current?.html ?? "";
   const multiline = available.length > 1;
 
-  useLayoutEffect(() => {
-    const node = frameRef.current;
-    if (!node) return;
-    const measure = () => setAvailableWidth(Math.max(300, node.clientWidth));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       const data = event.data as { type?: unknown; page?: unknown } | null;
@@ -98,16 +79,6 @@ export function SitePreview({
     return () => window.removeEventListener("message", onMessage);
   }, [available]);
 
-  const maxWidth = Math.max(320, availableWidth);
-  const shownWidth = Math.min(
-    width ?? (viewport === "mobile" ? 390 : maxWidth),
-    maxWidth,
-  );
-  const sliderPercent =
-    maxWidth > 320
-      ? Math.round(((shownWidth - 320) / (maxWidth - 320)) * 100)
-      : 100;
-
   const stats = useMemo(() => {
     if (!html) return { lines: [] as string[], kb: 0 };
     const lines = html.split("\n");
@@ -118,14 +89,8 @@ export function SitePreview({
   }, [html]);
 
   const hasMap = /google\.com\/maps\?q=/.test(html);
-  const photoCount = (audit?.images?.length ?? 0) + (audit?.photos?.length ?? 0);
   const generating = Boolean(audit && !html && running);
   const slug = audit ? slugify(audit.business.name) || "northstar-site" : "northstar-site";
-
-  function selectViewport(next: Viewport) {
-    setViewport(next);
-    setWidth(next === "mobile" ? Math.min(390, maxWidth) : maxWidth);
-  }
 
   async function copyPage() {
     if (!html) return;
@@ -205,57 +170,99 @@ export function SitePreview({
         </div>
       );
     }
+
     return (
-      <div className="flex h-full flex-col bg-[#08080A]">
-        <div className="flex items-center justify-between gap-3 border-b border-white/[0.06] px-3 py-2 font-mono text-[10px] text-[#71717A]">
-          <span className="truncate text-[#D4D4D8]">
-            {current?.filename ?? "index.html"}
-          </span>
-          <span>
-            {stats.lines.length} lines · {stats.kb} KB
-          </span>
-        </div>
-        <div className="thin-scroll flex-1 overflow-auto">
-          <div className="flex min-w-full">
-            <div
-              aria-hidden
-              className="select-none border-r border-white/[0.06] bg-[#070708] px-3 py-3 text-right font-mono text-[10.5px] leading-[1.7] text-[#3F3F46]"
-            >
-              {stats.lines.map((_, index) => (
-                <div key={index}>{index + 1}</div>
-              ))}
-            </div>
-            <pre className="code-surface min-w-0 flex-1 px-4 py-3 font-mono text-[10.5px] leading-[1.7] text-[#D4D4D8]">
-              <code>{html}</code>
-            </pre>
+      <div className="thin-scroll h-full overflow-auto bg-[#08080A]">
+        <div className="flex min-h-full min-w-full">
+          <div
+            aria-hidden
+            className="select-none border-r border-white/[0.06] bg-[#070708] px-3 py-3 text-right font-mono text-[10.5px] leading-[1.7] text-[#3F3F46]"
+          >
+            {stats.lines.map((_, index) => (
+              <div key={index}>{index + 1}</div>
+            ))}
           </div>
+          <pre
+            aria-label="Generated HTML source"
+            className="code-surface min-w-0 flex-1 px-4 py-3 font-mono text-[10.5px] leading-[1.7] text-[#D4D4D8]"
+          >
+            <code>{html}</code>
+          </pre>
         </div>
       </div>
     );
   }
 
   return (
-    <section className="panel flex h-[580px] min-h-0 flex-col overflow-hidden sm:h-[660px] xl:h-[740px]">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.07] px-4 py-2.5">
-        <div className="flex min-w-0 items-center gap-2.5">
-          <span className="text-[13px] font-medium tracking-[-0.01em] text-[#FAFAFA]">
+    <section className="panel flex h-[76vh] min-h-[560px] max-h-[980px] flex-col overflow-hidden">
+      <div className="flex flex-wrap items-center gap-x-2 gap-y-2 border-b border-white/[0.08] px-2.5 py-2 sm:px-3">
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="shrink-0 text-[12px] font-medium tracking-[-0.01em] text-[#FAFAFA]">
             Replacement site
           </span>
           {audit ? (
             <>
               <span className="h-3 w-px bg-white/[0.09]" aria-hidden />
-              <span className="max-w-[200px] truncate text-[10.5px] text-[#71717A]">
+              <span className="max-w-[150px] truncate text-[10px] text-[#71717A]">
                 {audit.business.name}
               </span>
             </>
           ) : null}
-          {multiline ? (
-            <span className="rounded-full border border-white/[0.09] bg-white/[0.03] px-1.5 py-0.5 text-[9px] text-[#71717A]">
-              {available.length} pages
-            </span>
-          ) : null}
         </div>
-        <div className="flex items-center gap-1.5">
+
+        {multiline ? (
+          <div className="thin-scroll hidden min-w-0 items-center gap-1 overflow-x-auto sm:flex sm:flex-1">
+            {available.map((page) => {
+              const active = page.filename === selected;
+              return (
+                <button
+                  key={page.filename}
+                  type="button"
+                  onClick={() => setSelected(page.filename)}
+                  aria-pressed={active}
+                  className={`shrink-0 rounded-[5px] border px-2 py-1 text-[10px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/40 ${
+                    active
+                      ? "border-white/[0.16] bg-white/[0.08] text-[#FAFAFA]"
+                      : "border-transparent text-[#71717A] hover:bg-white/[0.04] hover:text-[#D4D4D8]"
+                  }`}
+                >
+                  {page.label}
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <span className="hidden flex-1 sm:block" />
+        )}
+
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-0.5 sm:gap-1">
+          <span className="hidden max-w-[220px] truncate font-mono text-[9px] tabular-nums text-[#52525B] xl:inline">
+            {current?.filename ?? "index.html"} ·{" "}
+            {view === "source" ? `${stats.lines.length} lines · ` : ""}
+            {stats.kb} KB
+          </span>
+
+          {multiline ? (
+            <label className="relative sm:hidden">
+              <span className="sr-only">Page</span>
+              <select
+                value={selected}
+                onChange={(event) => setSelected(event.target.value)}
+                className="h-7 max-w-[58px] appearance-none rounded-[6px] border border-white/[0.09] bg-[#0C0C0E] pl-1.5 pr-5 text-[10px] font-medium text-[#D4D4D8] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/40"
+              >
+                {available.map((page) => (
+                  <option key={page.filename} value={page.filename}>
+                    {page.label}
+                  </option>
+                ))}
+              </select>
+              <ChevronDown
+                className="pointer-events-none absolute right-1 top-1/2 h-3 w-3 -translate-y-1/2 text-[#71717A]"
+                aria-hidden
+              />
+            </label>
+          ) : null}
+
           <Segmented
             size="sm"
             ariaLabel="Preview or source"
@@ -267,7 +274,7 @@ export function SitePreview({
                 label: (
                   <>
                     <PanelsTopLeft className="h-3 w-3" aria-hidden />
-                    Preview
+                    <span className="sr-only sm:not-sr-only">Preview</span>
                   </>
                 ),
               },
@@ -276,113 +283,127 @@ export function SitePreview({
                 label: (
                   <>
                     <span className="font-mono text-[10px]">{`</>`}</span>
-                    Source
+                    <span className="sr-only sm:not-sr-only">Source</span>
                   </>
                 ),
               },
             ]}
           />
+
+          {view === "preview" ? (
+            <Segmented
+              size="sm"
+              ariaLabel="Preview viewport"
+              value={viewport}
+              onChange={(value) => setViewport(value as Viewport)}
+              items={[
+                {
+                  id: "desktop",
+                  label: (
+                    <>
+                      <Monitor className="h-3 w-3" aria-hidden />
+                      <span className="sr-only sm:not-sr-only">Desktop</span>
+                    </>
+                  ),
+                },
+                {
+                  id: "mobile",
+                  label: (
+                    <>
+                      <Smartphone className="h-3 w-3" aria-hidden />
+                      <span className="sr-only sm:not-sr-only">Mobile</span>
+                    </>
+                  ),
+                },
+              ]}
+            />
+          ) : null}
+
+          <span
+            className="mx-0.5 hidden h-3.5 w-px bg-white/[0.08] sm:block"
+            aria-hidden
+          />
+
           <IconButton
-            label="Copy this page's HTML"
-            onClick={() => void copyPage()}
+            label="Reload preview"
+            onClick={reload}
             disabled={!html}
             className="h-7 w-7"
           >
-            <Copy className="h-3 w-3" aria-hidden />
+            <RotateCw className="h-3 w-3" aria-hidden />
           </IconButton>
-          <IconButton
-            label={multiline ? "Download the full site" : "Download index.html"}
+          <span className={hasMap ? "hidden sm:inline-flex" : "inline-flex"}>
+            <IconButton
+              label={
+                multiline
+                  ? "Download the site to open linked pages"
+                  : "Open in a new tab"
+              }
+              onClick={openPreview}
+              disabled={!html}
+              className="h-7 w-7"
+            >
+              <ExternalLink className="h-3 w-3" aria-hidden />
+            </IconButton>
+          </span>
+          {hasMap ? (
+            <IconButton
+              label="Open the build with the map in a new tab"
+              onClick={openMapTab}
+              disabled={!html}
+              className="h-7 w-7"
+            >
+              <MapPin className="h-3 w-3" aria-hidden />
+            </IconButton>
+          ) : null}
+          <span className="hidden sm:inline-flex">
+            <IconButton
+              label="Copy this page's HTML"
+              onClick={() => void copyPage()}
+              disabled={!html}
+              className="h-7 w-7"
+            >
+              <Copy className="h-3 w-3" aria-hidden />
+            </IconButton>
+          </span>
+          {multiline ? (
+            <span className="hidden sm:inline-flex">
+              <IconButton
+                label={`Download ${current?.filename ?? "this page"}`}
+                onClick={downloadOne}
+                disabled={!html}
+                className="h-7 w-7"
+              >
+                <FileDown className="h-3 w-3" aria-hidden />
+              </IconButton>
+            </span>
+          ) : null}
+          <Button
+            variant="primary"
+            size="sm"
             onClick={downloadAll}
             disabled={!html}
-            className="h-7 w-7"
+            aria-label={
+              multiline ? "Download the full site as a ZIP" : "Download index.html"
+            }
+            className="h-7 gap-1 px-2"
           >
             <Download className="h-3 w-3" aria-hidden />
-          </IconButton>
+            <span className="hidden md:inline">
+              {multiline ? "ZIP" : "Download"}
+            </span>
+          </Button>
         </div>
       </div>
 
-      {multiline ? (
-        <div className="thin-scroll flex shrink-0 items-center gap-1.5 overflow-x-auto border-b border-white/[0.07] px-3 py-2">
-          {available.map((page) => {
-            const active = page.filename === selected;
-            return (
-              <button
-                key={page.filename}
-                type="button"
-                onClick={() => setSelected(page.filename)}
-                aria-pressed={active}
-                className={`shrink-0 rounded-[5px] border px-2.5 py-1 text-[10.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/40 ${
-                  active
-                    ? "border-white/[0.16] bg-white/[0.08] text-[#FAFAFA]"
-                    : "border-transparent text-[#71717A] hover:bg-white/[0.04] hover:text-[#D4D4D8]"
-                }`}
-              >
-                {page.label}
-              </button>
-            );
-          })}
-        </div>
-      ) : null}
-
-      {view === "preview" ? (
-        <div className="flex flex-wrap items-center gap-3 border-b border-white/[0.07] px-4 py-2">
-          <Segmented
-            size="sm"
-            ariaLabel="Preview viewport"
-            value={viewport}
-            onChange={(value) => selectViewport(value as Viewport)}
-            items={[
-              {
-                id: "desktop",
-                label: (
-                  <>
-                    <Monitor className="h-3 w-3" aria-hidden />
-                    Desktop
-                  </>
-                ),
-              },
-              {
-                id: "mobile",
-                label: (
-                  <>
-                    <Smartphone className="h-3 w-3" aria-hidden />
-                    Mobile
-                  </>
-                ),
-              },
-            ]}
-          />
-          <div className="flex min-w-[110px] flex-1 items-center gap-3">
-            <input
-              type="range"
-              min={320}
-              max={maxWidth}
-              step={2}
-              value={shownWidth}
-              onChange={(event) => {
-                const next = Number(event.target.value);
-                setWidth(next);
-                setViewport(next < 560 ? "mobile" : "desktop");
-              }}
-              aria-label="Preview width"
-              className="range"
-              style={{ "--progress": `${sliderPercent}%` } as CSSProperties}
-            />
-            <span className="w-11 shrink-0 text-right font-mono text-[9px] tabular-nums text-[#52525B]">
-              {shownWidth}px
-            </span>
-          </div>
-          <span className="hidden text-[10px] text-[#3F3F46] sm:block">
-            Sandboxed iframe
-          </span>
-        </div>
-      ) : null}
-
       {audit?.warnings?.length ? (
-        <div className="flex items-center gap-2 border-b border-[#FCD34D]/20 bg-[#FCD34D]/[0.035] px-4 py-2">
-          <AlertTriangle className="h-3 w-3 shrink-0 text-[#FCD34D]" aria-hidden />
+        <div className="flex items-center gap-2 border-b border-[#FCD34D]/20 bg-[#FCD34D]/[0.035] px-3 py-1.5">
+          <AlertTriangle
+            className="h-3 w-3 shrink-0 text-[#FCD34D]"
+            aria-hidden
+          />
           <p
-            className="min-w-0 flex-1 truncate text-[11px] text-[#D6C9A8]"
+            className="min-w-0 flex-1 truncate text-[10.5px] text-[#D6C9A8]"
             title={audit.warnings[0]}
           >
             {audit.warnings[0]}
@@ -395,175 +416,68 @@ export function SitePreview({
         </div>
       ) : null}
 
-      <div className="flex min-h-0 flex-1 bg-[#0B0B0D] p-3 sm:p-4">
-        <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-[9px] border border-white/[0.1] border-t-white/[0.14] bg-[#0D0D0F] shadow-[0_24px_60px_-40px_rgba(0,0,0,0.9)]">
-          <div className="flex shrink-0 items-center gap-2.5 border-b border-white/[0.08] bg-[#111113] px-3 py-2">
-            <div className="flex shrink-0 gap-1.5" aria-hidden>
-              <span className="h-[7px] w-[7px] rounded-full bg-[#3F3F46]" />
-              <span className="h-[7px] w-[7px] rounded-full bg-[#3F3F46]" />
-              <span className="h-[7px] w-[7px] rounded-full bg-[#3F3F46]" />
-            </div>
-            <div className="flex min-w-0 flex-1 items-center gap-1.5 rounded-[5px] border border-white/[0.08] bg-[#070708] px-2.5 py-1.5">
-              <Lock className="h-2.5 w-2.5 shrink-0 text-[#52525B]" aria-hidden />
-              <span className="truncate font-mono text-[10px] tracking-[-0.01em] text-[#A1A1AA]">
-                {current?.filename ?? "index.html"}
-              </span>
-            </div>
-            <div className="flex shrink-0 items-center">
-              <IconButton
-                label="Reload preview"
-                onClick={reload}
-                disabled={!html}
-                className="h-7 w-7"
-              >
-                <RotateCw className="h-3 w-3" aria-hidden />
-              </IconButton>
-              <IconButton
-                label={
-                  multiline
-                    ? "Download the site to open linked pages"
-                    : "Open in a new tab"
-                }
-                onClick={openPreview}
-                disabled={!html}
-                className="h-7 w-7"
-              >
-                <ExternalLink className="h-3 w-3" aria-hidden />
-              </IconButton>
-            </div>
-          </div>
-
-          <div ref={frameRef} className="relative min-h-0 flex-1">
-            {view === "source" ? (
-              renderSource()
-            ) : !html ? (
-              generating ? (
-                <div className="flex h-full flex-col items-center justify-center gap-4 bg-[#0D0D0F] px-6">
-                  <div className="h-[2px] w-40 overflow-hidden rounded-full bg-white/[0.08]">
-                    <div className="h-[2px] w-1/2 animate-shimmer bg-ember" />
-                  </div>
-                  <div className="text-center">
-                    <p className="text-[12px] font-medium text-[#FAFAFA]">
-                      Writing the homepage
-                    </p>
-                    <p className="mt-2 font-mono text-[10px] text-[#71717A]">
-                      {audit?.provider}
-                      {audit?.model ? ` · ${audit.model}` : ""}
-                    </p>
-                  </div>
-                </div>
-              ) : (
-                <div className="flex h-full items-center bg-[#0B0B0D]">
-                  <EmptyState
-                    index={audit ? "No HTML" : "No build"}
-                    title={audit ? "No site came back." : "The frame is empty."}
-                    action={
-                      <Button variant="secondary" size="sm" onClick={onStartNew}>
-                        Start a new audit
-                      </Button>
-                    }
-                  >
-                    {audit
-                      ? "The brief is ready but the site did not render. Retry the site build from the run bar."
-                      : "The generated homepage and its service pages appear here as the run finishes."}
-                  </EmptyState>
-                </div>
-              )
-            ) : viewport === "mobile" ? (
-              <div className="flex h-full justify-center overflow-hidden bg-[#08080A] py-3">
-                <div
-                  className="flex h-full flex-col overflow-hidden rounded-[10px] border border-white/[0.14] bg-[#0D0D0F] shadow-[0_18px_50px_-25px_rgba(0,0,0,1)] transition-[width] duration-300 ease-out"
-                  style={{ width: shownWidth, maxWidth: "100%" }}
-                >
-                  <div className="flex h-5 shrink-0 items-center justify-center bg-[#0B0B0D]">
-                    <span className="h-[3px] w-9 rounded-full bg-white/[0.14]" />
-                  </div>
-                  <iframe
-                    key={`${selected}-${frameKey}-${viewport}`}
-                    title={`${audit?.business.name ?? "Generated"} website preview`}
-                    srcDoc={html}
-                    sandbox="allow-scripts"
-                    referrerPolicy="no-referrer"
-                    className="min-h-0 w-full flex-1 border-0 bg-white"
-                  />
-                </div>
+      <div className="relative min-h-0 flex-1 bg-[#0B0B0D]">
+        {view === "source" ? (
+          renderSource()
+        ) : !html ? (
+          generating ? (
+            <div className="flex h-full flex-col items-center justify-center gap-4 bg-[#0D0D0F] px-6">
+              <div className="h-[2px] w-40 overflow-hidden rounded-full bg-white/[0.08]">
+                <div className="h-[2px] w-1/2 animate-shimmer bg-ember" />
               </div>
-            ) : (
+              <div className="text-center">
+                <p className="text-[12px] font-medium text-[#FAFAFA]">
+                  Writing the homepage
+                </p>
+                <p className="mt-2 font-mono text-[10px] text-[#71717A]">
+                  {audit?.provider}
+                  {audit?.model ? ` · ${audit.model}` : ""}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div className="flex h-full items-center bg-[#0B0B0D]">
+              <EmptyState
+                index={audit ? "No HTML" : "No build"}
+                title={audit ? "No site came back." : "The frame is empty."}
+                action={
+                  <Button variant="secondary" size="sm" onClick={onStartNew}>
+                    Start a new audit
+                  </Button>
+                }
+              >
+                {audit
+                  ? "The brief is ready but the site did not render. Retry the site build from the run bar."
+                  : "The generated homepage and its service pages appear here as the run finishes."}
+              </EmptyState>
+            </div>
+          )
+        ) : viewport === "mobile" ? (
+          <div className="flex h-full justify-center overflow-hidden bg-[#0B0B0D] p-3">
+            <div
+              className="h-full overflow-hidden rounded-[10px] border border-white/[0.14] bg-white shadow-[0_18px_50px_-25px_rgba(0,0,0,1)]"
+              style={{ width: 390, maxWidth: "100%" }}
+            >
               <iframe
                 key={`${selected}-${frameKey}-${viewport}`}
                 title={`${audit?.business.name ?? "Generated"} website preview`}
                 srcDoc={html}
                 sandbox="allow-scripts"
                 referrerPolicy="no-referrer"
-                className="absolute inset-0 h-full w-full border-0 bg-white"
+                className="h-full w-full border-0 bg-white"
               />
-            )}
+            </div>
           </div>
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.07] px-4 py-2.5">
-        <div className="flex items-center gap-2 text-[10px] text-[#52525B]">
-          <span>{multiline ? `${available.length} pages` : "Single page"}</span>
-          <span className="h-2.5 w-px bg-white/[0.08]" aria-hidden />
-          <span>Sandboxed iframe</span>
-          {html ? (
-            <>
-              <span className="h-2.5 w-px bg-white/[0.08]" aria-hidden />
-              <span>{stats.kb} KB</span>
-            </>
-          ) : null}
-          {photoCount ? (
-            <>
-              <span className="h-2.5 w-px bg-white/[0.08]" aria-hidden />
-              <span>
-                {photoCount} photo{photoCount === 1 ? "" : "s"}
-              </span>
-            </>
-          ) : null}
-        </div>
-        <div className="flex items-center gap-1.5">
-          {hasMap ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={openMapTab}
-              title="Google Maps renders in a normal tab; the sandboxed preview blocks the map frame"
-            >
-              <MapPin className="h-3 w-3" aria-hidden />
-              Map
-            </Button>
-          ) : null}
-          {multiline ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={downloadOne}
-              disabled={!html}
-            >
-              <Download className="h-3 w-3" aria-hidden />
-              This page
-            </Button>
-          ) : null}
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void copyPage()}
-            disabled={!html}
-          >
-            <Copy className="h-3 w-3" aria-hidden />
-            Copy
-          </Button>
-          <Button
-            variant="primary"
-            size="sm"
-            onClick={downloadAll}
-            disabled={!html}
-          >
-            <Download className="h-3 w-3" aria-hidden />
-            {multiline ? "Download site (.zip)" : "Download index.html"}
-          </Button>
-        </div>
+        ) : (
+          <iframe
+            key={`${selected}-${frameKey}-${viewport}`}
+            title={`${audit?.business.name ?? "Generated"} website preview`}
+            srcDoc={html}
+            sandbox="allow-scripts"
+            referrerPolicy="no-referrer"
+            className="absolute inset-0 h-full w-full border-0 bg-white"
+          />
+        )}
       </div>
     </section>
   );
