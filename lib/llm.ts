@@ -95,6 +95,14 @@ export interface LLM {
 const sleep = (ms: number) =>
   new Promise<void>((resolve) => setTimeout(resolve, ms));
 
+/**
+ * When these SDKs are bundled for a Node target they resolve their node-fetch
+ * shim, which cannot open connections inside workerd and surfaces as a generic
+ * "Connection error.". Pin the platform fetch so Workers uses its own.
+ */
+const platformFetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+  fetch(input, init)) as unknown as typeof fetch;
+
 function sanitize(raw: string): string {
   return raw
     .replace(
@@ -119,7 +127,12 @@ function classify(
   );
   const code = String((raw as { code?: string })?.code ?? "");
   const original = raw instanceof Error ? raw.message : String(raw ?? "");
-  const message = sanitize(original).toLowerCase();
+  const cause = String(
+    (raw as { cause?: { message?: string } })?.cause?.message ?? "",
+  );
+  const detail =
+    original === "Connection error." && cause ? `${original}: ${cause}` : original;
+  const message = sanitize(detail).toLowerCase();
 
   if (
     status === 401 ||
@@ -207,7 +220,7 @@ function classify(
     )
   ) {
     return new ProviderError(
-      `Could not reach ${def.name}${original ? ` (${sanitize(original)})` : ""}. Check the network and retry.`,
+      `Could not reach ${def.name}${detail ? ` (${sanitize(detail)})` : ""}. Check the network and retry.`,
       { kind: "network", provider, retryable: true },
     );
   }
@@ -284,6 +297,7 @@ function anthropicAdapter(credentials: LlmCredentials): LLM {
     apiKey: credentials.apiKey,
     maxRetries: 0,
     timeout: 100_000,
+    fetch: platformFetch,
   });
 
   return {
@@ -419,6 +433,7 @@ function openAiCompatibleAdapter(credentials: LlmCredentials): LLM {
     baseURL: def.baseUrl,
     maxRetries: 0,
     timeout: 100_000,
+    fetch: platformFetch,
     defaultHeaders:
       def.id === "openrouter"
         ? {
