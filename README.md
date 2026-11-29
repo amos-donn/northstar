@@ -116,7 +116,7 @@ D1 tables are created lazily on first use (`CREATE TABLE IF NOT EXISTS`):
 - **`audit_photos`** — up to four photos per audit, with alt text, MIME type, full base64 payload, and a thumbnail.
 - **`audit_pages`** — the generated HTML pages for an audit, keyed by `(audit_id, filename)`, so the workspace can load a multi-page build without bloating the audit row.
 
-There are no accounts. Saved audits are global to the deployment and contain only business information and the owner-supplied photos.
+There are no accounts. Saved audits are global to the deployment and contain only business information and the owner-supplied photos. An audit can be deleted from the dashboard or its workspace; deletion also removes its generated pages and photos. A running audit must finish or stop before it can be deleted.
 
 ## Architecture
 
@@ -127,11 +127,11 @@ app/
   audits/new/page.tsx         four-step audit onboarding
   audits/[id]/page.tsx        saved, read-only audit workspace
   api/audits/route.ts         list + create audits (with validated photos)
-  api/audits/[id]/route.ts    read one saved audit (meta, result, pages, photos)
+  api/audits/[id]/route.ts    read or delete one saved audit (meta, result, pages, photos)
   api/audit/route.ts          NDJSON run/retry endpoint, phases, D1 persistence
   api/provider/route.ts       one-call provider connection test
 components/
-  dashboard-home.tsx          saved audits, first-arrival dialog, settings
+  dashboard-home.tsx          saved audits, delete confirmation, first-arrival dialog, settings
   audit-wizard.tsx            onboarding steps, validation, Run Audit
   intelligence-fields.tsx     provider, key, model, connection test, research keys
   photo-uploader.tsx          browser-side resize, alt hints, thumbnails
@@ -139,6 +139,7 @@ components/
   site-preview.tsx            page tabs, iframe, source, downloads, ZIP, map
   measurements-panel.tsx      measured evidence grouped by source
   quality-panel.tsx           per-page guardrail results and auto-fixes
+  confirm-dialog.tsx          shared destructive-action confirmation
   audit-panel.tsx             brief and competitor panels, exports
   scorecards.tsx              four-axis diagnostic grid
   agent-tracker.tsx           stepper and trace console

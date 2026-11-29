@@ -535,6 +535,28 @@ export async function saveError(
     .run();
 }
 
+export type DeleteAuditResult = "deleted" | "missing" | "running";
+
+export async function deleteAudit(
+  db: D1DatabaseLike,
+  id: string,
+): Promise<DeleteAuditResult> {
+  await ensureSchema(db);
+  const row = await db
+    .prepare("SELECT status FROM audits WHERE id = ?")
+    .bind(id)
+    .first<{ status: string }>();
+  if (!row) return "missing";
+  if (row.status === "running") return "running";
+
+  await db.batch([
+    db.prepare("DELETE FROM audit_pages WHERE audit_id = ?").bind(id),
+    db.prepare("DELETE FROM audit_photos WHERE audit_id = ?").bind(id),
+    db.prepare("DELETE FROM audits WHERE id = ?").bind(id),
+  ]);
+  return "deleted";
+}
+
 export function playbookNames(
   vertical: BusinessVertical,
   season: BusinessSeason,

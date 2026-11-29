@@ -11,6 +11,7 @@ import {
   KeyRound,
   Plus,
   ShieldCheck,
+  Trash2,
   TriangleAlert,
   X,
 } from "lucide-react";
@@ -27,8 +28,9 @@ import { getProvider, modelLabel } from "@/lib/providers";
 import type { AuditStatus, AuditSummary } from "@/lib/types";
 import { Ambient } from "./ambient";
 import { AppTopBar } from "./app-top-bar";
+import { ConfirmDialog } from "./confirm-dialog";
 import { SettingsSheet } from "./settings-sheet";
-import { ToastProvider } from "./toast";
+import { ToastProvider, useToast } from "./toast";
 import { buttonClass } from "./ui";
 
 const WELCOME_KEY = "northstar.welcome.v1";
@@ -112,6 +114,7 @@ function StatusTag({ status }: { status: AuditStatus }) {
 }
 
 function DashboardInner() {
+  const notify = useToast();
   const [audits, setAudits] = useState<AuditSummary[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -119,6 +122,8 @@ function DashboardInner() {
   const [config, setConfig] = useState<ByokConfig>(defaultByok);
   const [configReady, setConfigReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<AuditSummary | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -159,6 +164,43 @@ function DashboardInner() {
   useEffect(() => {
     if (configReady) writeByok(config);
   }, [config, configReady]);
+
+  const removeAudit = useCallback(async () => {
+    const target = deleteTarget;
+    if (!target) return;
+    setDeleting(true);
+    try {
+      const response = await fetch(`/api/audits/${target.id}`, {
+        method: "DELETE",
+      });
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(
+          payload?.error ?? `The dashboard returned ${response.status}.`,
+        );
+      }
+      setAudits((previous) =>
+        previous.filter((audit) => audit.id !== target.id),
+      );
+      setDeleteTarget(null);
+      notify("Audit deleted", {
+        description: `${target.businessName} and its generated pages were removed.`,
+        kind: "success",
+      });
+    } catch (caught) {
+      notify("Audit not deleted", {
+        description:
+          caught instanceof Error
+            ? caught.message
+            : "The audit could not be deleted.",
+        kind: "error",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  }, [deleteTarget, notify]);
 
   const dismissWelcome = useCallback(() => {
     setWelcome(false);
@@ -326,26 +368,31 @@ function DashboardInner() {
               {audits.map((audit) => {
                 const vertical = getVertical(audit.vertical);
                 const season = getSeason(audit.season);
+                const running = audit.status === "running";
                 return (
-                  <Link
+                  <div
                     key={audit.id}
-                    href={`/audits/${audit.id}`}
-                    className="panel group flex flex-col p-4 transition-colors hover:border-white/[0.16] hover:bg-[#141417] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/40"
+                    className="panel group flex flex-col transition-colors hover:border-white/[0.16] hover:bg-[#141417]"
                   >
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <StatusTag status={audit.status} />
-                        <h2 className="mt-3 truncate text-[15px] font-medium tracking-[-0.02em] text-[#FAFAFA]">
-                          {audit.businessName}
-                        </h2>
-                        <p className="mt-1 truncate text-[11px] text-[#71717A]">
-                          {audit.town} · {vertical.label}
-                        </p>
+                    <Link
+                      href={`/audits/${audit.id}`}
+                      className="flex flex-1 flex-col p-4 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/40 focus-visible:ring-inset"
+                    >
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="min-w-0">
+                          <StatusTag status={audit.status} />
+                          <h2 className="mt-3 truncate text-[15px] font-medium tracking-[-0.02em] text-[#FAFAFA]">
+                            {audit.businessName}
+                          </h2>
+                          <p className="mt-1 truncate text-[11px] text-[#71717A]">
+                            {audit.town} · {vertical.label}
+                          </p>
+                        </div>
+                        <ScoreRing value={audit.overall} />
                       </div>
-                      <ScoreRing value={audit.overall} />
-                    </div>
+                    </Link>
 
-                    <div className="mt-auto flex items-center justify-between gap-3 border-t border-white/[0.06] pt-3">
+                    <div className="flex items-center justify-between gap-2 border-t border-white/[0.06] px-4 pb-4 pt-3">
                       <div className="min-w-0">
                         <p className="truncate text-[10.5px] text-[#52525B]">
                           {formatDate(audit.createdAt)}
@@ -354,12 +401,31 @@ function DashboardInner() {
                           {season.label} · {audit.model}
                         </p>
                       </div>
-                      <span className="inline-flex items-center gap-1 text-[10.5px] text-[#71717A] transition-colors group-hover:text-[#FAFAFA]">
-                        Open
-                        <ArrowUpRight className="h-3 w-3" aria-hidden />
-                      </span>
+                      <div className="flex shrink-0 items-center gap-0.5">
+                        <Link
+                          href={`/audits/${audit.id}`}
+                          className="inline-flex h-7 items-center gap-1 rounded-[5px] px-1.5 text-[10.5px] text-[#71717A] transition-colors hover:bg-white/[0.04] hover:text-[#FAFAFA] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/40"
+                        >
+                          Open
+                          <ArrowUpRight className="h-3 w-3" aria-hidden />
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={() => setDeleteTarget(audit)}
+                          disabled={running || deleting}
+                          aria-label={`Delete audit for ${audit.businessName}`}
+                          title={
+                            running
+                              ? "Wait for the run to finish before deleting."
+                              : `Delete the ${audit.businessName} audit`
+                          }
+                          className="grid h-7 w-7 place-items-center rounded-[5px] text-[#52525B] transition-colors hover:bg-[#F87171]/10 hover:text-[#FCA5A5] disabled:pointer-events-none disabled:opacity-30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ember/40"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" aria-hidden />
+                        </button>
+                      </div>
                     </div>
-                  </Link>
+                  </div>
                 );
               })}
             </div>
@@ -388,6 +454,22 @@ function DashboardInner() {
           clearByok();
           setConfig(defaultByok());
         }}
+      />
+
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        title="Delete this audit?"
+        description={
+          deleteTarget
+            ? `This removes ${deleteTarget.businessName}'s audit, generated pages and photos. It cannot be undone.`
+            : ""
+        }
+        confirmLabel={deleting ? "Deleting…" : "Delete audit"}
+        busy={deleting}
+        onCancel={() => {
+          if (!deleting) setDeleteTarget(null);
+        }}
+        onConfirm={() => void removeAudit()}
       />
 
       {welcome ? (

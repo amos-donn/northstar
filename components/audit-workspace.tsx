@@ -18,6 +18,7 @@ import {
   ShieldCheck,
   Sparkles,
   Square,
+  Trash2,
   TriangleAlert,
 } from "lucide-react";
 import {
@@ -48,6 +49,7 @@ import { Ambient } from "./ambient";
 import { AgentTracker, type TrackerStep } from "./agent-tracker";
 import { AppTopBar } from "./app-top-bar";
 import { AuditPanel } from "./audit-panel";
+import { ConfirmDialog } from "./confirm-dialog";
 import { MeasurementsPanel } from "./measurements-panel";
 import { QualityPanel } from "./quality-panel";
 import { Scorecards } from "./scorecards";
@@ -204,6 +206,8 @@ function WorkspaceInner({ id }: { id: string }) {
   const [config, setConfig] = useState<ByokConfig>(defaultByok);
   const [configReady, setConfigReady] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   const runningRef = useRef(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -587,6 +591,37 @@ function WorkspaceInner({ id }: { id: string }) {
           : "Run audit"
       : "Run Audit";
 
+  async function removeAudit() {
+    setDeleting(true);
+    try {
+      const response = await fetch(`/api/audits/${id}`, { method: "DELETE" });
+      const payload = (await response.json().catch(() => null)) as {
+        error?: string;
+      } | null;
+      if (!response.ok) {
+        throw new Error(
+          payload?.error ?? `The dashboard returned ${response.status}.`,
+        );
+      }
+      setDeleteOpen(false);
+      notify("Audit deleted", {
+        description: `${record?.businessName ?? "This audit"} was removed.`,
+        kind: "success",
+      });
+      router.replace("/dashboard");
+    } catch (caught) {
+      notify("Audit not deleted", {
+        description:
+          caught instanceof Error
+            ? caught.message
+            : "The audit could not be deleted.",
+        kind: "error",
+      });
+    } finally {
+      setDeleting(false);
+    }
+  }
+
   if (loading && !record) {
     return (
       <div className="relative min-h-screen">
@@ -646,6 +681,18 @@ function WorkspaceInner({ id }: { id: string }) {
         title={record.businessName}
         actions={
           <>
+            <IconButton
+              label={
+                running || status === "running"
+                  ? "Stop the run before deleting this audit"
+                  : "Delete audit"
+              }
+              onClick={() => setDeleteOpen(true)}
+              disabled={running || status === "running" || deleting}
+              className="hover:bg-[#F87171]/10 hover:text-[#FCA5A5]"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden />
+            </IconButton>
             <IconButton
               label="Intelligence settings"
               onClick={() => setSettingsOpen(true)}
@@ -968,8 +1015,8 @@ function WorkspaceInner({ id }: { id: string }) {
 
         <footer className="mt-8 flex flex-col gap-2 border-t border-white/[0.07] pt-4 text-[10px] text-[#52525B] sm:flex-row sm:items-center sm:justify-between">
           <p>
-            Saved in D1. This view is read-only; start a new audit to change the
-            business.
+            Saved in D1. Business details are read-only; start a new audit to
+            change them.
           </p>
           <p>
             {running
@@ -991,6 +1038,22 @@ function WorkspaceInner({ id }: { id: string }) {
             description: "Provider and research keys were cleared from this tab.",
           });
         }}
+      />
+
+      <ConfirmDialog
+        open={deleteOpen}
+        title="Delete this audit?"
+        description={
+          record
+            ? `This removes ${record.businessName}'s audit, generated pages and photos. It cannot be undone.`
+            : "This cannot be undone."
+        }
+        confirmLabel={deleting ? "Deleting…" : "Delete audit"}
+        busy={deleting}
+        onCancel={() => {
+          if (!deleting) setDeleteOpen(false);
+        }}
+        onConfirm={() => void removeAudit()}
       />
     </div>
   );
