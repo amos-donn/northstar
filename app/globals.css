@@ -1,0 +1,396 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: dark;
+
+  /* Surfaces */
+  --bg-canvas: #09090b;
+  --bg-surface: #111113;
+  --bg-elevated: #18181b;
+  --bg-hover: #202024;
+
+  /* Hairline borders */
+  --border-subtle: rgba(255, 255, 255, 0.07);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --border-top-highlight: rgba(255, 255, 255, 0.16);
+
+  /* Typography */
+  --text-primary: #f4f4f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #52525b;
+
+  /* Brand accent */
+  --accent: #ff5a1f;
+  --accent-hover: #ff6e38;
+  --accent-glow: rgba(255, 90, 31, 0.16);
+
+  /* Legacy aliases used across components */
+  --ember: #ff5a1f;
+  --ember-deep: #ff6e38;
+  --bone: #f4f4f5;
+  --ash: #a1a1aa;
+  --faint: #71717a;
+  --hairline: rgba(255, 255, 255, 0.07);
+  --hairline-strong: rgba(255, 255, 255, 0.14);
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  background-color: var(--bg-canvas);
+  color: var(--text-primary);
+  font-family: Geist, ui-sans-serif, system-ui, -apple-system, "Segoe UI",
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  text-rendering: optimizeLegibility;
+}
+
+::selection {
+  background: rgba(255, 90, 31, 0.28);
+  color: #ffffff;
+}
+
+/* ── Texture ─────────────────────────────────────────────────────────────── */
+
+.dot-field {
+  background-image: radial-gradient(
+    rgba(255, 255, 255, 0.06) 1px,
+    transparent 1px
+  );
+  background-size: 16px 16px;
+  -webkit-mask-image: radial-gradient(
+    ellipse 78% 58% at 50% 0%,
+    #000 6%,
+    transparent 78%
+  );
+  mask-image: radial-gradient(
+    ellipse 78% 58% at 50% 0%,
+    #000 6%,
+    transparent 78%
+  );
+}
+
+.top-rule {
+  background: linear-gradient(
+    90deg,
+    transparent,
+    rgba(255, 255, 255, 0.035) 18%,
+    rgba(255, 90, 31, 0.35) 50%,
+    rgba(255, 255, 255, 0.035) 82%,
+    transparent
+  );
+}
+
+/* ── Surfaces ────────────────────────────────────────────────────────────── */
+
+.panel {
+  position: relative;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  border-top-color: var(--border-top-highlight);
+  border-radius: 10px;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+}
+
+.panel-flat {
+  background: #0c0c0e;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+}
+
+.inset {
+  background: #0a0a0b;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.03);
+}
+
+.code-surface {
+  background: #070708;
+  border-color: var(--border-subtle);
+}
+
+.hairline {
+  border-color: var(--border-subtle);
+}
+
+.control {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-top-color: var(--border-top-highlight);
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.06);
+}
+
+/* ── Lines used by legacy field shells ──────────────────────────────────── */
+
+.field-cell {
+  position: relative;
+  transition: background-color 0.2s ease;
+}
+
+.field-cell:hover {
+  background: rgba(255, 255, 255, 0.015);
+}
+
+.field-rule {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 0.28s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+.field-cell:focus-within .field-rule {
+  transform: scaleX(1);
+}
+
+.input-clean {
+  width: 100%;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  color: var(--text-primary);
+  outline: none;
+  font-size: 13.5px;
+  letter-spacing: -0.01em;
+}
+
+.input-clean::placeholder {
+  color: #52525b;
+}
+
+.input-clean:focus-visible {
+  outline: none;
+}
+
+/* ── Fields ──────────────────────────────────────────────────────────────── */
+
+.input-box {
+  width: 100%;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-top-color: var(--border-top-highlight);
+  border-radius: 8px;
+  color: var(--text-primary);
+  outline: none;
+  box-shadow: inset 0 1px 0 0 rgba(255, 255, 255, 0.04);
+  transition:
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    box-shadow 0.2s ease;
+}
+
+.input-box::placeholder {
+  color: #52525b;
+}
+
+.input-box:hover {
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.input-box:focus {
+  border-color: rgba(255, 90, 31, 0.7);
+  background: #1a1a1d;
+  box-shadow:
+    inset 0 1px 0 0 rgba(255, 255, 255, 0.05),
+    0 0 0 3px rgba(255, 90, 31, 0.14);
+}
+
+/* ── Range ───────────────────────────────────────────────────────────────── */
+
+.range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 3px;
+  border-radius: 999px;
+  background: linear-gradient(
+    90deg,
+    var(--accent) 0%,
+    var(--accent) var(--progress, 50%),
+    #27272a var(--progress, 50%),
+    #27272a 100%
+  );
+  cursor: ew-resize;
+}
+
+.range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 12px;
+  width: 12px;
+  border-radius: 50%;
+  background: #fafafa;
+  border: 2px solid #18181b;
+  box-shadow:
+    0 0 0 1px rgba(255, 255, 255, 0.12),
+    0 1px 4px rgba(0, 0, 0, 0.8);
+  transition: box-shadow 0.2s ease;
+}
+
+.range:hover::-webkit-slider-thumb,
+.range:focus-visible::-webkit-slider-thumb {
+  box-shadow:
+    0 0 0 4px rgba(255, 90, 31, 0.18),
+    0 1px 4px rgba(0, 0, 0, 0.8);
+}
+
+.range::-moz-range-thumb {
+  height: 10px;
+  width: 10px;
+  border-radius: 50%;
+  background: #fafafa;
+  border: 2px solid #18181b;
+}
+
+.range:focus-visible {
+  outline: none;
+}
+
+/* ── Scrollbars ──────────────────────────────────────────────────────────── */
+
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+}
+
+.thin-scroll::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.13);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(255, 255, 255, 0.22);
+  background-clip: content-box;
+}
+
+/* ── Motion ──────────────────────────────────────────────────────────────── */
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes rise-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.992);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes sheet-in {
+  from {
+    transform: translateX(28px);
+    opacity: 0;
+  }
+  to {
+    transform: translateX(0);
+    opacity: 1;
+  }
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
+}
+
+.animate-fade {
+  animation: fade-in 0.22s ease both;
+}
+
+.animate-rise {
+  animation: rise-in 0.4s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.animate-pop {
+  animation: pop-in 0.16s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.animate-sheet {
+  animation: sheet-in 0.32s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.animate-toast {
+  animation: toast-in 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) both;
+}
+
+.pulse-dot {
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+/* ── Focus ───────────────────────────────────────────────────────────────── */
+
+:focus-visible {
+  outline: 2px solid rgba(255, 90, 31, 0.65);
+  outline-offset: 2px;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+    scroll-behavior: auto !important;
+  }
+}
