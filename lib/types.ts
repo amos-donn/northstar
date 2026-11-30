@@ -82,6 +82,23 @@ export interface SiteImage {
   source: string;
 }
 
+/**
+ * A loose read of the current site's visual language. These are hints for the
+ * site builder, never a template: colors, type, shape and button treatment.
+ */
+export interface StyleCues {
+  /** Hex colors the site actually uses, most prominent first. */
+  colors: string[];
+  /** Typeface families detected in load links or CSS. */
+  fonts: string[];
+  mood: "serif" | "sans" | "mixed" | null;
+  corners: "square" | "soft" | "round" | null;
+  buttons: "solid" | "outline" | "mixed" | null;
+  uppercaseHeadings: boolean;
+  /** Host the cues were read from. */
+  source: string;
+}
+
 /** A logo or icon taken from the business's own site for the replacement build. */
 export interface LogoAsset {
   url: string;
@@ -231,6 +248,7 @@ export interface AuditResult {
   websiteHtml: string;
   images?: SiteImage[];
   logo?: LogoAsset;
+  style?: StyleCues;
   photos?: OwnerPhotoMeta[];
   pages?: SitePage[];
   measurements?: SiteMeasurements;
@@ -259,6 +277,7 @@ export interface AuditCheckpoint {
   digest: string;
   images: SiteImage[];
   logo?: LogoAsset | null;
+  style?: StyleCues | null;
   sources: SourceRef[];
   measurements: SiteMeasurements | null;
   audit?: AuditResult;

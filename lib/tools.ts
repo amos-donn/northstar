@@ -1,4 +1,4 @@
-import type { LogoAsset, SiteImage } from "./types";
+import type { LogoAsset, SiteImage, StyleCues } from "./types";
 
 export class ToolConfigError extends Error {
   constructor(message: string) {
@@ -959,7 +959,8 @@ function logoCandidates(
  * instead of a generic icon. Only a URL that actually loads as an image is
  * returned; SVG is allowed here because most wordmarks are vector.
  */
-export async function collectSiteLogo(
+async function logoFromHtml(
+  html: string | null,
   rawSiteUrl: string,
 ): Promise<LogoAsset | null> {
   const siteUrl = normalizeUrl(rawSiteUrl);
@@ -972,7 +973,7 @@ export async function collectSiteLogo(
     /* keep the raw URL as the label */
   }
 
-  const candidates = logoCandidates((await fetchHtml(siteUrl)) ?? "", siteUrl);
+  const candidates = logoCandidates(html ?? "", siteUrl);
   try {
     const origin = new URL(siteUrl).origin;
     for (const path of [
@@ -1000,4 +1001,553 @@ export async function collectSiteLogo(
     }
   }
   return null;
+}
+
+export async function collectSiteLogo(
+  rawSiteUrl: string,
+): Promise<LogoAsset | null> {
+  const siteUrl = normalizeUrl(rawSiteUrl);
+  if (!siteUrl) return null;
+  return logoFromHtml(await fetchHtml(siteUrl), siteUrl);
+}
+
+/* ── Visual cues from the current site ────────────────────────────────────── */
+
+const GENERIC_FAMILIES = new Set([
+  "sans-serif",
+  "serif",
+  "monospace",
+  "cursive",
+  "fantasy",
+  "system-ui",
+  "ui-sans-serif",
+  "ui-serif",
+  "ui-monospace",
+  "ui-rounded",
+  "inherit",
+  "initial",
+  "unset",
+  "revert",
+  "revert-layer",
+  "-apple-system",
+  "blinkmacsystemfont",
+  "arial",
+  "helvetica",
+  "helvetica neue",
+  "verdana",
+  "tahoma",
+  "trebuchet ms",
+  "times new roman",
+  "courier new",
+  "segoe ui",
+  "noto color emoji",
+  "apple color emoji",
+  "segoe ui emoji",
+  "emoji",
+  "math",
+]);
+
+const SYSTEM_OR_NOISE_FAMILY =
+  /^(sf ?mono|sf ?pro|sf ?ui|segoe ui|menlo|monaco|consolas|courier|lucida|calibri|cambria|candara|liberation|dejavu|nimbus|helvetica|arial|system-ui)|(symbol|emoji|icon|glyph|fallback)/i;
+
+const SERIF_HINTS =
+  /(serif|georgia|garamond|times|playfair|fraunces|lora|merriweather|cormorant|newsreader|spectral|crimson|alegreya|abril|bodoni|gloock|bitter|rufina|prata|dm serif|libre baskerville|source serif|instrument|domine|zilla|petrona|literata|rokkitt|arbutus|bree|gentium|vollkorn|cardo|gelasio|tiro)/i;
+
+function hexChannels(hex: string): [number, number, number] | null {
+  const clean = hex.replace(/^#/, "").toLowerCase();
+  if (!/^[0-9a-f]{6}$/.test(clean)) return null;
+  return [
+    Number.parseInt(clean.slice(0, 2), 16),
+    Number.parseInt(clean.slice(2, 4), 16),
+    Number.parseInt(clean.slice(4, 6), 16),
+  ];
+}
+
+function rgbHex(red: number, green: number, blue: number): string {
+  const channel = (value: number) =>
+    Math.max(0, Math.min(255, Math.round(value)))
+      .toString(16)
+      .padStart(2, "0");
+  return `#${channel(red)}${channel(green)}${channel(blue)}`;
+}
+
+function normalizeHexColor(raw: string): string | null {
+  const clean = raw.trim().replace(/^#/, "").toLowerCase();
+  if (!/^[0-9a-f]{3,8}$/.test(clean)) return null;
+  if (clean.length === 3) {
+    return `#${clean
+      .split("")
+      .map((char) => char + char)
+      .join("")}`;
+  }
+  if (clean.length !== 6) return null;
+  return `#${clean}`;
+}
+
+function colorDistance(a: string, b: string): number {
+  const left = hexChannels(a);
+  const right = hexChannels(b);
+  if (!left || !right) return 255;
+  return Math.max(
+    Math.abs(left[0] - right[0]),
+    Math.abs(left[1] - right[1]),
+    Math.abs(left[2] - right[2]),
+  );
+}
+
+function designCss(html: string): string {
+  const blocks = [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map(
+    (match) => match[1].slice(0, 120_000),
+  );
+  const inline = [...html.matchAll(/\bstyle\s*=\s*["']([^"']*)["']/gi)].map(
+    (match) => match[1],
+  );
+  return `${blocks.join("\n")}\n${inline.join(";\n")}`.slice(0, 260_000);
+}
+
+interface CssRule {
+  selectors: string;
+  body: string;
+}
+
+function cssRules(css: string): CssRule[] {
+  const rules: CssRule[] = [];
+  for (const match of css.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const selectors = match[1].trim();
+    if (!selectors || selectors.startsWith("@")) continue;
+    rules.push({ selectors, body: match[2] });
+    if (rules.length >= 4_000) break;
+  }
+  return rules;
+}
+
+function cssColors(body: string): string[] {
+  const colors: string[] = [];
+  for (const match of body.matchAll(/#[0-9a-f]{3,8}\b/gi)) {
+    const hex = normalizeHexColor(match[0]);
+    if (hex) colors.push(hex);
+  }
+  for (const match of body.matchAll(
+    /rgba?\(\s*(\d{1,3})\s*[, ]\s*(\d{1,3})\s*[, ]\s*(\d{1,3})/gi,
+  )) {
+    colors.push(rgbHex(Number(match[1]), Number(match[2]), Number(match[3])));
+  }
+  return colors;
+}
+
+function rankSiteColors(html: string, css: string): string[] {
+  const scores = new Map<string, number>();
+  const bump = (raw: string | null | undefined, weight: number) => {
+    const hex = raw ? normalizeHexColor(raw) : null;
+    if (!hex) return;
+    for (const [kept, score] of scores) {
+      if (colorDistance(kept, hex) <= 10) {
+        scores.set(kept, score + weight);
+        return;
+      }
+    }
+    scores.set(hex, weight);
+  };
+
+  const themeTag = html.match(
+    /<meta\b[^>]*name\s*=\s*["']theme-color["'][^>]*>/i,
+  )?.[0];
+  bump(themeTag ? tagAttribute(themeTag, "content") : null, 12);
+
+  for (const color of cssColors(css)) bump(color, 1);
+
+  for (const rule of cssRules(css)) {
+    const colors = cssColors(rule.body);
+    if (!colors.length) continue;
+    const variables =
+      /--[a-z0-9-]*(?:brand|primary|accent|secondary|theme|link|cta)[a-z0-9-]*\s*:/i.test(
+        rule.body,
+      );
+    const pageish = /(^|,)\s*(?::root|html|body)\b/i.test(rule.selectors);
+    const buttonish = /(\.btn|button\b|\.button)/i.test(rule.selectors);
+    const headingish = /\bh[1-3]\b/i.test(rule.selectors);
+    for (const color of colors) {
+      if (variables) bump(color, 6);
+      if (pageish) bump(color, 5);
+      if (buttonish) bump(color, 4);
+      if (headingish) bump(color, 2);
+    }
+  }
+
+  return [...scores.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([hex]) => hex);
+}
+
+function firstFamily(value: string): string | null {
+  const family = value
+    .split(",")
+    .map((part) =>
+      part
+        .trim()
+        .replace(/^["']|["']$/g, "")
+        .replace(/[);]+$/, "")
+        .trim(),
+    )
+    .find(
+      (part) =>
+        part.length > 1 &&
+        !part.includes("(") &&
+        !part.includes(")") &&
+        !part.startsWith("var(") &&
+        !GENERIC_FAMILIES.has(part.toLowerCase()) &&
+        !SYSTEM_OR_NOISE_FAMILY.test(part) &&
+        !/^\d/.test(part),
+    );
+  return family ? family.slice(0, 40) : null;
+}
+
+function rankSiteFonts(
+  html: string,
+  css: string,
+): { fonts: string[]; mood: StyleCues["mood"] } {
+  const scores = new Map<string, { name: string; score: number }>();
+  const bump = (name: string | null, weight: number) => {
+    if (!name) return;
+    const key = name.toLowerCase();
+    const seen = scores.get(key);
+    if (seen) seen.score += weight;
+    else scores.set(key, { name, score: weight });
+  };
+
+  for (const match of html.matchAll(
+    /fonts\.googleapis\.com\/(?:css2?|earlyaccess)\?([^"'>\s]+)/gi,
+  )) {
+    const params = new URLSearchParams(match[1].replace(/&amp;/g, "&"));
+    for (const family of params.getAll("family")) {
+      const name = family.split(":")[0].replace(/\+/g, " ").trim();
+      bump(name ? name.slice(0, 40) : null, 8);
+    }
+  }
+
+  for (const rule of cssRules(css)) {
+    const match = rule.body.match(/font-family\s*:\s*([^;}]+)/i);
+    if (!match) continue;
+    const family = firstFamily(match[1]);
+    if (!family) continue;
+    const pageish = /(^|,)\s*(?::root|html|body)\b/i.test(rule.selectors);
+    const headingish = /\bh[1-3]\b/i.test(rule.selectors);
+    const variable = /--[a-z0-9-]*font[a-z0-9-]*\s*:/i.test(rule.body);
+    bump(family, pageish ? 6 : headingish ? 5 : variable ? 4 : 1);
+  }
+
+  const fonts = [...scores.values()]
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map((entry) => entry.name);
+
+  const serif = fonts.some((font) => SERIF_HINTS.test(font));
+  const sans = fonts.some((font) => !SERIF_HINTS.test(font));
+  return {
+    fonts,
+    mood: serif && sans ? "mixed" : serif ? "serif" : sans ? "sans" : null,
+  };
+}
+
+function rankSiteCorners(
+  html: string,
+  css: string,
+): StyleCues["corners"] {
+  const buckets = { square: 0, soft: 0, round: 0 };
+  const add = (raw: string, weight: number) => {
+    const value = raw.trim().toLowerCase();
+    if (!value) return;
+    if (value.includes("%") || /(?:999|full)/.test(value)) {
+      buckets.round += weight;
+      return;
+    }
+    const px = Number.parseFloat(value);
+    if (!Number.isFinite(px)) return;
+    if (px <= 3) buckets.square += weight;
+    else if (px <= 14) buckets.soft += weight;
+    else buckets.round += weight;
+  };
+
+  for (const rule of cssRules(css)) {
+    const match = rule.body.match(/border-radius\s*:\s*([^;}]+)/i);
+    if (!match) continue;
+    add(
+      match[1].split(/\s+/)[0],
+      /(\.btn|button\b|\.button)/i.test(rule.selectors) ? 3 : 1,
+    );
+  }
+
+  const utility: Record<string, keyof typeof buckets> = {
+    "rounded-none": "square",
+    "rounded-sm": "square",
+    rounded: "soft",
+    "rounded-md": "soft",
+    "rounded-lg": "soft",
+    "rounded-xl": "soft",
+    "rounded-2xl": "round",
+    "rounded-3xl": "round",
+    "rounded-full": "round",
+  };
+  for (const tag of html.match(/<(?:a|button)\b[^>]*>/gi) ?? []) {
+    const className = tagAttribute(tag, "class") ?? "";
+    for (const token of className.split(/\s+/)) {
+      const bucket = utility[token.toLowerCase()];
+      if (bucket) buckets[bucket] += 2;
+    }
+  }
+
+  const best = (
+    Object.entries(buckets) as [keyof typeof buckets, number][]
+  ).sort((a, b) => b[1] - a[1])[0];
+  return best && best[1] > 0 ? best[0] : null;
+}
+
+function rankSiteButtons(html: string, css: string): StyleCues["buttons"] {
+  let solid = 0;
+  let outline = 0;
+
+  for (const rule of cssRules(css)) {
+    if (!/(\.btn|button\b|\.button|\bcta\b)/i.test(rule.selectors)) continue;
+    const background =
+      rule.body.match(/background(?:-color)?\s*:\s*([^;}]+)/i)?.[1] ?? "";
+    const bordered = /border(?:-color|-width)?\s*:/i.test(rule.body);
+    if (background && !/transparent|none|inherit|unset|initial/i.test(background)) {
+      solid += 2;
+    } else if (bordered) {
+      outline += 2;
+    }
+  }
+  for (const tag of html.match(/<(?:a|button)\b[^>]*>/gi) ?? []) {
+    const className = (tagAttribute(tag, "class") ?? "").toLowerCase();
+    const inline = tagAttribute(tag, "style") ?? "";
+    const looksLikeButton =
+      /(?:^|\s)(?:btn|button)(?:\s|$)/.test(className) ||
+      /\bbg-/.test(className) ||
+      /background/i.test(inline);
+    if (!looksLikeButton) continue;
+    const filled =
+      /\bbg-(?!transparent)/.test(className) ||
+      (/background/i.test(inline) && !/transparent/i.test(inline));
+    const bordered = /\bborder(?:-\d|\b)/.test(className) || /border/i.test(inline);
+    if (filled) solid += 1;
+    else if (bordered) outline += 1;
+  }
+  if (!solid && !outline) return null;
+  if (solid && outline) {
+    const smaller = Math.min(solid, outline);
+    const larger = Math.max(solid, outline);
+    if (smaller / larger > 0.5) return "mixed";
+  }
+  return solid >= outline ? "solid" : "outline";
+}
+
+function rankUppercaseHeadings(html: string, css: string): boolean {
+  for (const tag of html.match(/<h[1-3]\b[^>]*>/gi) ?? []) {
+    if (
+      /\buppercase\b/i.test(tagAttribute(tag, "class") ?? "") ||
+      /text-transform\s*:\s*uppercase/i.test(tagAttribute(tag, "style") ?? "")
+    ) {
+      return true;
+    }
+  }
+  return cssRules(css).some(
+    (rule) =>
+      /\bh[1-3]\b/i.test(rule.selectors) &&
+      /text-transform\s*:\s*uppercase/i.test(rule.body),
+  );
+}
+
+async function siteStylesheetText(
+  html: string,
+  baseUrl: string,
+): Promise<string> {
+  const hrefs: string[] = [];
+  for (const match of html.matchAll(/<link\b[^>]*>/gi)) {
+    const tag = match[0];
+    const rel = (tagAttribute(tag, "rel") ?? "").toLowerCase();
+    if (!rel.includes("stylesheet")) continue;
+    const href = tagAttribute(tag, "href");
+    if (!href) continue;
+    try {
+      const url = new URL(href, baseUrl);
+      if (!/^https?:$/.test(url.protocol)) continue;
+      hrefs.push(url.toString());
+    } catch {
+      /* skip malformed hrefs */
+    }
+    if (hrefs.length >= 2) break;
+  }
+
+  const texts = await Promise.all(
+    hrefs.map(async (href) => {
+      try {
+        const response = await fetch(href, {
+          headers: {
+            "User-Agent": PAGE_USER_AGENT,
+            Accept: "text/css,*/*;q=0.1",
+          },
+          signal: AbortSignal.timeout(6_000),
+          cache: "no-store",
+        });
+        if (!response.ok) return "";
+        if (!/text\/css/i.test(response.headers.get("content-type") ?? "")) {
+          return "";
+        }
+        return (await response.text()).slice(0, 250_000);
+      } catch {
+        return "";
+      }
+    }),
+  );
+  return texts.join("\n");
+}
+
+async function styleFromHtml(
+  html: string | null,
+  rawSiteUrl: string,
+): Promise<StyleCues | null> {
+  const siteUrl = normalizeUrl(rawSiteUrl);
+  if (!siteUrl || !html) return null;
+
+  let host = siteUrl;
+  try {
+    host = new URL(siteUrl).hostname.replace(/^www\./i, "");
+  } catch {
+    /* keep the raw URL as the label */
+  }
+
+  const css = [designCss(html), await siteStylesheetText(html, siteUrl)].join(
+    "\n",
+  );
+  const colors = rankSiteColors(html, css);
+  const { fonts, mood } = rankSiteFonts(html, css);
+  const corners = rankSiteCorners(html, css);
+  const buttons = rankSiteButtons(html, css);
+  const uppercaseHeadings = rankUppercaseHeadings(html, css);
+
+  if (!colors.length && !fonts.length && !corners && !buttons) return null;
+
+  return {
+    colors,
+    fonts,
+    mood,
+    corners,
+    buttons,
+    uppercaseHeadings,
+    source: host,
+  };
+}
+
+/** Read the visual language of the business's current site as loose cues. */
+export async function collectSiteStyle(
+  rawSiteUrl: string,
+): Promise<StyleCues | null> {
+  const siteUrl = normalizeUrl(rawSiteUrl);
+  if (!siteUrl) return null;
+  return styleFromHtml(await fetchHtml(siteUrl), siteUrl);
+}
+
+/**
+ * One fetch gives both the business's own logo and the visual cues for the
+ * replacement build, so the audited site is not hit twice for the same page.
+ */
+export async function collectSiteIdentity(
+  rawSiteUrl: string,
+): Promise<{ logo: LogoAsset | null; style: StyleCues | null }> {
+  const siteUrl = normalizeUrl(rawSiteUrl);
+  const html = siteUrl ? await fetchHtml(siteUrl) : null;
+  const [logo, style] = await Promise.all([
+    logoFromHtml(html, siteUrl),
+    styleFromHtml(html, siteUrl),
+  ]);
+  return { logo, style };
+}
+
+/* ── Safe palette for the fallback template ───────────────────────────────── */
+
+export interface SitePalette {
+  page: string;
+  paper: string;
+  ink: string;
+  accent: string;
+}
+
+const DEFAULT_SITE_PALETTE: SitePalette = {
+  page: "#FBF8F1",
+  paper: "#F7F2E7",
+  ink: "#14231C",
+  accent: "#C2603A",
+};
+
+function relativeLuminance(hex: string): number | null {
+  const channels = hexChannels(hex);
+  if (!channels) return null;
+  const [red, green, blue] = channels.map((value) => {
+    const channel = value / 255;
+    return channel <= 0.03928
+      ? channel / 12.92
+      : Math.pow((channel + 0.055) / 1.055, 2.4);
+  });
+  return red * 0.2126 + green * 0.7152 + blue * 0.0722;
+}
+
+function contrastRatio(a: string, b: string): number | null {
+  const left = relativeLuminance(a);
+  const right = relativeLuminance(b);
+  if (left === null || right === null) return null;
+  return (Math.max(left, right) + 0.05) / (Math.min(left, right) + 0.05);
+}
+
+function saturationOf(hex: string): number {
+  const channels = hexChannels(hex);
+  if (!channels) return 0;
+  const max = Math.max(...channels);
+  const min = Math.min(...channels);
+  return max === 0 ? 0 : (max - min) / max;
+}
+
+/**
+ * Turn extracted cues into a safe fallback palette. Every choice is checked
+ * for contrast; anything that fails falls back to the template's defaults.
+ */
+export function sitePalette(cues: StyleCues | null): SitePalette {
+  const measured = (cues?.colors ?? [])
+    .map((hex) => ({ hex, lum: relativeLuminance(hex), sat: saturationOf(hex) }))
+    .filter(
+      (color): color is { hex: string; lum: number; sat: number } =>
+        color.lum !== null,
+    );
+  if (!measured.length) return DEFAULT_SITE_PALETTE;
+
+  const byLight = [...measured].sort((a, b) => b.lum - a.lum);
+  const page =
+    byLight.find((color) => color.lum >= 0.82)?.hex ?? DEFAULT_SITE_PALETTE.page;
+  const ink =
+    [...measured]
+      .sort((a, b) => a.lum - b.lum)
+      .find((color) => color.lum <= 0.08)?.hex ?? DEFAULT_SITE_PALETTE.ink;
+  if ((contrastRatio(page, ink) ?? 0) < 7) return DEFAULT_SITE_PALETTE;
+
+  const paperCue = byLight.find(
+    (color) => color.hex !== page && color.hex !== ink && color.lum >= 0.55,
+  );
+  const paper =
+    paperCue && (contrastRatio(paperCue.hex, ink) ?? 0) >= 7
+      ? paperCue.hex
+      : page;
+
+  const accent =
+    [...measured]
+      .sort((a, b) => b.sat - a.sat)
+      .find(
+        (color) =>
+          color.hex !== page &&
+          color.hex !== ink &&
+          color.hex !== paper &&
+          color.sat >= 0.25 &&
+          (contrastRatio(color.hex, page) ?? 0) >= 4.5,
+      )?.hex ?? DEFAULT_SITE_PALETTE.accent;
+
+  return { page, paper, ink, accent };
 }

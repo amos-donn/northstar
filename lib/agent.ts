@@ -7,8 +7,8 @@ import {
   type TranscriptEntry,
 } from "./llm";
 import {
+  collectSiteIdentity,
   collectSiteImages,
-  collectSiteLogo,
   firecrawlMap,
   hasFirecrawlAccess,
   hasSearchAccess,
@@ -16,6 +16,7 @@ import {
   normalizeUrl,
   scrapePage,
   searchWeb,
+  sitePalette,
   socialOrReviewUrl,
   ToolConfigError,
   type SearchHit,
@@ -53,6 +54,7 @@ import type {
   SourceRef,
   StepId,
   StreamEvent,
+  StyleCues,
 } from "./types";
 
 /* ── Credentials & options ─────────────────────────────────────────────────── */
@@ -460,6 +462,7 @@ function pickSitePages(baseUrl: string, links: string[], max = 3): string[] {
 
 function fallbackSite(audit: AuditResult, map: MapDetails): string {
   const business = audit.business;
+  const { page, paper, ink, accent } = sitePalette(audit.style ?? null);
   const name = escapeHtml(business.name);
   const town = escapeHtml(business.town);
   const summary = escapeHtml(
@@ -467,19 +470,19 @@ function fallbackSite(audit: AuditResult, map: MapDetails): string {
       "A local business on Main Street, serving neighbors the way it always has.",
   );
   const hours = business.hours
-    ? `<div class="rounded-2xl border border-[#14231C]/10 bg-[#F7F2E7] p-4 sm:p-5"><p class="font-mono text-[10px] uppercase tracking-[0.18em] text-[#14231C]/45">Hours</p><p class="mt-2 text-[15px] leading-relaxed sm:text-base">${escapeHtml(business.hours)}</p></div>`
+    ? `<div class="rounded-2xl border border-[${ink}]/10 bg-[${paper}] p-4 sm:p-5"><p class="font-mono text-[10px] uppercase tracking-[0.18em] text-[${ink}]/45">Hours</p><p class="mt-2 text-[15px] leading-relaxed sm:text-base">${escapeHtml(business.hours)}</p></div>`
     : "";
   const address = business.address
-    ? `<div class="rounded-2xl border border-[#14231C]/10 bg-[#F7F2E7] p-4 sm:p-5"><p class="font-mono text-[10px] uppercase tracking-[0.18em] text-[#14231C]/45">Find us</p><p class="mt-2 text-[15px] leading-relaxed sm:text-base">${escapeHtml(business.address)}</p></div>`
+    ? `<div class="rounded-2xl border border-[${ink}]/10 bg-[${paper}] p-4 sm:p-5"><p class="font-mono text-[10px] uppercase tracking-[0.18em] text-[${ink}]/45">Find us</p><p class="mt-2 text-[15px] leading-relaxed sm:text-base">${escapeHtml(business.address)}</p></div>`
     : "";
   const brand = audit.logo
     ? `<img src="${escapeHtml(audit.logo.url)}" alt="${name}" width="36" height="36" class="h-9 w-auto max-w-[76px] object-contain" loading="eager" decoding="async" referrerpolicy="no-referrer" onerror="this.style.display='none'">`
-    : `<span class="grid h-9 w-9 place-items-center rounded-full bg-[#14231C] text-[#F7F2E7]"><i data-lucide="hammer" class="h-4 w-4"></i></span>`;
+    : `<span class="grid h-9 w-9 place-items-center rounded-full bg-[${ink}] text-[${paper}]"><i data-lucide="hammer" class="h-4 w-4"></i></span>`;
   const proof = audit.strengths
     .slice(0, 3)
     .map(
       (strength) =>
-        `<li class="flex gap-3 border-t border-[#14231C]/10 py-4 text-[15px] leading-relaxed text-[#14231C]/75 sm:text-base"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-[#C2603A]"></span>${escapeHtml(strength)}</li>`,
+        `<li class="flex gap-3 border-t border-[${ink}]/10 py-4 text-[15px] leading-relaxed text-[${ink}]/75 sm:text-base"><span class="mt-2 h-1 w-1 shrink-0 rounded-full bg-[${accent}]"></span>${escapeHtml(strength)}</li>`,
     )
     .join("");
 
@@ -497,64 +500,64 @@ function fallbackSite(audit: AuditResult, map: MapDetails): string {
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@400..700&family=Source+Sans+3:wght@400..600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>body{font-family:"Source Sans 3",ui-sans-serif,system-ui,sans-serif}.display{font-family:Archivo,ui-sans-serif,system-ui,sans-serif}.mono{font-family:"Geist Mono",ui-monospace,monospace}</style>
 </head>
-<body class="min-h-svh bg-[#FBF8F1] text-[#14231C] antialiased">
-  <header class="border-b border-[#14231C]/10">
+<body class="min-h-svh bg-[${page}] text-[${ink}] antialiased">
+  <header class="border-b border-[${ink}]/10">
     <div class="mx-auto flex max-w-5xl items-center justify-between px-4 py-4 sm:px-5 sm:py-5">
       <div class="flex items-center gap-3">
         ${brand}
         <div>
           <p class="text-sm font-medium">${name}</p>
-          <p class="mono text-[9px] uppercase tracking-[0.18em] text-[#14231C]/45">${town}</p>
+          <p class="mono text-[9px] uppercase tracking-[0.18em] text-[${ink}]/45">${town}</p>
         </div>
       </div>
-      <span class="mono hidden text-[9px] uppercase tracking-[0.18em] text-[#14231C]/40 sm:block">Local · independent</span>
+      <span class="mono hidden text-[9px] uppercase tracking-[0.18em] text-[${ink}]/40 sm:block">Local · independent</span>
     </div>
   </header>
   <main class="mx-auto max-w-5xl px-4 sm:px-5">
     <section class="grid gap-10 py-14 sm:py-24 lg:grid-cols-[1.1fr_0.9fr] lg:items-end">
       <div>
-        <p class="mono text-[10px] uppercase tracking-[0.26em] text-[#C2603A]">${town} · Vermont</p>
+        <p class="mono text-[10px] uppercase tracking-[0.26em] text-[${accent}]">${town} · Vermont</p>
         <h1 class="display mt-4 break-words text-[clamp(2.6rem,11vw,4.5rem)] font-semibold leading-[0.95] tracking-[-0.035em]">${name}</h1>
-        <p class="mt-6 max-w-lg text-base leading-relaxed text-[#14231C]/65">${summary}</p>
+        <p class="mt-6 max-w-lg text-base leading-relaxed text-[${ink}]/65">${summary}</p>
         <div class="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap">
-          <a href="#visit" class="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[#14231C] px-5 py-3 text-sm font-medium text-[#F7F2E7] sm:w-auto">Plan a visit</a>
-          <a href="#about" class="inline-flex min-h-[44px] w-full items-center justify-center rounded-full border border-[#14231C]/20 px-5 py-3 text-sm font-medium sm:w-auto">What we do</a>
+          <a href="#visit" class="inline-flex min-h-[44px] w-full items-center justify-center rounded-full bg-[${ink}] px-5 py-3 text-sm font-medium text-[${paper}] sm:w-auto">Plan a visit</a>
+          <a href="#about" class="inline-flex min-h-[44px] w-full items-center justify-center rounded-full border border-[${ink}]/20 px-5 py-3 text-sm font-medium sm:w-auto">What we do</a>
         </div>
       </div>
       <div class="grid gap-3 sm:grid-cols-2">
         ${hours}
         ${address}
-        <div class="rounded-2xl border border-[#14231C]/10 bg-[#14231C] p-5 text-[#F7F2E7] sm:col-span-2">
-          <p class="mono text-[10px] uppercase tracking-[0.18em] text-[#F7F2E7]/50">The short version</p>
+        <div class="rounded-2xl border border-[${ink}]/10 bg-[${ink}] p-5 text-[${paper}] sm:col-span-2">
+          <p class="mono text-[10px] uppercase tracking-[0.18em] text-[${paper}]/50">The short version</p>
           <p class="display mt-3 text-2xl font-medium leading-snug">Open on Main Street.</p>
         </div>
       </div>
     </section>
-    <section id="about" class="border-t border-[#14231C]/10 py-14">
+    <section id="about" class="border-t border-[${ink}]/10 py-14">
       <div class="grid gap-8 lg:grid-cols-[0.7fr_1.3fr]">
         <div>
-          <p class="mono text-[10px] uppercase tracking-[0.22em] text-[#C2603A]">What the shop does</p>
+          <p class="mono text-[10px] uppercase tracking-[0.22em] text-[${accent}]">What the shop does</p>
           <h2 class="display mt-3 text-4xl font-semibold leading-tight tracking-[-0.02em]">What the counter handles.</h2>
         </div>
-        <ul class="lg:pt-2">${proof || `<li class="border-t border-[#14231C]/10 py-4 text-sm text-[#14231C]/70">A local business in ${town}, open and independent.</li>`}</ul>
+        <ul class="lg:pt-2">${proof || `<li class="border-t border-[${ink}]/10 py-4 text-sm text-[${ink}]/70">A local business in ${town}, open and independent.</li>`}</ul>
       </div>
     </section>
-    <section id="visit" class="border-t border-[#14231C]/10 py-14">
-      <div class="rounded-3xl bg-[#14231C] px-5 py-8 text-[#F7F2E7] sm:px-10 sm:py-10">
+    <section id="visit" class="border-t border-[${ink}]/10 py-14">
+      <div class="rounded-3xl bg-[${ink}] px-5 py-8 text-[${paper}] sm:px-10 sm:py-10">
         <div class="flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
           <div>
             <p class="mono text-[10px] uppercase tracking-[0.22em] text-[#C9995A]">Come by</p>
             <h2 class="display mt-3 text-4xl font-semibold leading-tight tracking-[-0.02em] sm:text-5xl">Bring us the thing that broke.</h2>
-            <p class="mt-4 max-w-md text-[15px] leading-relaxed text-[#F7F2E7]/60 sm:text-base">${address ? "Find us on Main Street — walk-ins welcome during open hours." : "Walk-ins welcome during open hours. Ask for help at the counter."}</p>
+            <p class="mt-4 max-w-md text-[15px] leading-relaxed text-[${paper}]/60 sm:text-base">${address ? "Find us on Main Street — walk-ins welcome during open hours." : "Walk-ins welcome during open hours. Ask for help at the counter."}</p>
           </div>
-          <span class="mono text-[9px] uppercase tracking-[0.18em] text-[#F7F2E7]/35">${town}</span>
+          <span class="mono text-[9px] uppercase tracking-[0.18em] text-[${paper}]/35">${town}</span>
         </div>
       </div>
       ${map.block}
     </section>
   </main>
-  <footer class="border-t border-[#14231C]/10 py-8">
-    <div class="mx-auto flex max-w-5xl flex-col justify-between gap-2 px-4 mono text-[9px] uppercase tracking-[0.16em] text-[#14231C]/35 sm:flex-row sm:px-5">
+  <footer class="border-t border-[${ink}]/10 py-8">
+    <div class="mx-auto flex max-w-5xl flex-col justify-between gap-2 px-4 mono text-[9px] uppercase tracking-[0.16em] text-[${ink}]/35 sm:flex-row sm:px-5">
       <p>© ${new Date().getFullYear()} ${name} · ${town}</p>
       <p>Draft replacement site · Northstar</p>
     </div>
@@ -592,6 +595,7 @@ class AuditRun {
   private siteText = "";
   private images: SiteImage[] = [];
   private logo: LogoAsset | null = null;
+  private style: StyleCues | null = null;
   private mapDetailsCache: MapDetails | null = null;
   private searchPreference: "site" | "open" = "open";
   private town: string;
@@ -1180,12 +1184,13 @@ Record only what the results actually show. Do not invent a competitor's strengt
       const socials = [...this.sources.keys()].filter((url) =>
         /instagram\.com|facebook\.com|nextdoor\.com/i.test(url),
       );
-      const [images, logo] = await Promise.all([
+      const [images, identity] = await Promise.all([
         collectSiteImages(this.website, socials),
-        collectSiteLogo(this.website),
+        collectSiteIdentity(this.website),
       ]);
       this.images = images;
-      this.logo = logo;
+      this.logo = identity.logo;
+      this.style = identity.style;
       if (this.images.length) {
         this.log(
           `${this.images.length} verified photo${this.images.length === 1 ? "" : "s"} found on the business's own pages.`,
@@ -1201,6 +1206,16 @@ Record only what the results actually show. Do not invent a competitor's strengt
           ? `Business logo extracted from its own site: ${this.logo.url}`
           : "No logo could be extracted from the site; the replacement will use a typographic wordmark.",
         this.logo ? "ok" : "info",
+      );
+      this.log(
+        this.style
+          ? `Design cues read from the old site: ${
+              this.style.colors.slice(0, 3).join(", ") || "no colors"
+            }${this.style.fonts.length ? `; ${this.style.fonts.join(" / ")}` : ""}${
+              this.style.corners ? `; ${this.style.corners} corners` : ""
+            }.`
+          : "No design cues could be read from the old site; the build will derive its look from the trade.",
+        this.style ? "ok" : "info",
       );
     } catch (error) {
       this.log(
@@ -1238,6 +1253,7 @@ Record only what the results actually show. Do not invent a competitor's strengt
       digest: this.digest() || this.checkpointDigest,
       images: this.images,
       logo: this.logo,
+      style: this.style,
       sources: this.sourceList(),
       measurements: this.measurements,
       ...(audit ? { audit } : {}),
@@ -1665,6 +1681,7 @@ ${schema}${
       websiteHtml: "",
       images: this.images,
       logo: this.logo ?? undefined,
+      style: this.style ?? undefined,
       sources: this.sourceList(),
       warnings: [...this.warnings],
       generatedAt: new Date().toISOString(),
@@ -1757,6 +1774,7 @@ ${schema}${
       websiteHtml: "",
       images: this.images,
       logo: this.logo ?? undefined,
+      style: this.style ?? undefined,
       sources: this.sourceList(),
       warnings: [...this.warnings],
       generatedAt: new Date().toISOString(),
@@ -1767,6 +1785,27 @@ ${schema}${
   }
 
   /* ── Phase 5: website ───────────────────────────────────────────────────── */
+
+  /**
+   * The current site's look, reduced to a few cues. Deliberately loose: the
+   * builder should keep the business recognisable, not clone its old page.
+   */
+  private styleCuesPrompt(): string {
+    if (!this.style) {
+      return "No visual cues could be read from the current site. Derive the palette and type from the trade and town; a default SaaS look is a failure.";
+    }
+    const cues = this.style;
+    return `Loose visual cues from the business's current site (${cues.source}). This is inspiration, not a template:
+- Colors the site actually uses, most prominent first: ${cues.colors.join(", ") || "none readable"}
+- Typefaces: ${cues.fonts.join(", ") || "none readable"}${
+      cues.mood ? ` (${cues.mood} character)` : ""
+    }
+- Shapes: ${cues.corners ? `${cues.corners} corners` : "unclear corners"}, ${
+      cues.buttons ? `${cues.buttons} buttons` : "unclear button style"
+    }, headings ${cues.uppercaseHeadings ? "set in caps" : "in sentence case"}
+
+Take at most two of these cues — usually the strongest accent color and the type mood — and rebuild everything else fresh. Keep the new layout, sections and copy yours; do not reproduce the old site's blocks, cards or navigation. Swap in a Google Font with the same character if the exact face is unavailable, and drop any cue that fails contrast or reads dated.`;
+  }
 
   private async requestWebsite(
     audit: AuditResult,
@@ -1839,6 +1878,8 @@ Design direction selected for this business. Start here and push it toward the t
 - Type pairing: ${direction.type}
 - Layout motif: ${direction.layout}
 
+${this.styleCuesPrompt()}
+
 Write the homepage as one complete, self-contained HTML5 document. Northstar will also build the second-level pages listed below and package every page together. The homepage must be complete on its own.
 
 Hard requirements:
@@ -1857,7 +1898,7 @@ Hard requirements:
    - If no verified image URL is listed, build the entire page with CSS gradients, inline SVG patterns, icon tiles and typography.
 7. Sections, in this order: business header, specific hero, verified proof strip (optional), 3–6 real offerings ${this.website ? "taken from the old site" : "from the public record, when any exist"} — menu items, room types, products, services or practice areas as the trade fits — story, verified reviews (optional), hours/visit block with the map at the end, closing action, footer. Follow the vertical's Homepage shape above and name the offerings section for the trade; keep the header, hero, offerings, visit, closing action and footer. No "Why choose us", no "Our values", no filler.
 8. The hero must contain one concrete fact ${this.website ? "from the old site" : "from the public evidence or the owner's input"} — a service, a street, a specialty, a year only if verified — plus one plain primary action that fits the trade (see the menu, rooms, products, services, call, or directions). Do not write "Welcome to", "Your trusted partner", "Experience the difference" or "Where quality meets".
-9. Visual craft: a palette derived from the business or trade, not the default dark-neon SaaS look; generous whitespace; crisp borders; one distinct typographic idea; subtle hover and scroll states. Use CSS/SVG texture rather than photos.
+9. Visual craft: a palette derived from the business or trade, not the default dark-neon SaaS look; generous whitespace; crisp borders; one distinct typographic idea; subtle hover and scroll states. Use CSS/SVG texture rather than photos. Never ship these generated-page tells: violet, indigo or fuchsia gradients; glassmorphism or backdrop-blur cards; glowing blobs; emoji used as icons; a centered hero above a floating app screenshot; a row of three identical icon cards; a fake stats band; pill buttons on every action.
 
 Design decisions before you write markup:
 - Pick three or four colors from the trade, the building or the town: paper, ink, one accent, one muted line. Put them in CSS custom properties and check text contrast; no purple-blue SaaS gradients, glass cards or neon glow.
@@ -2197,6 +2238,7 @@ Return only the page blocks. No markdown fences, no commentary.`;
     this.siteText = resume.siteText;
     this.images = resume.images;
     this.logo = resume.logo ?? resume.audit?.logo ?? null;
+    this.style = resume.style ?? resume.audit?.style ?? null;
     this.sources = new Map(
       resume.sources.map((source) => [source.url, source.title]),
     );
@@ -2224,6 +2266,7 @@ Return only the page blocks. No markdown fences, no commentary.`;
       })),
       images: this.images,
       logo: this.logo ?? undefined,
+      style: this.style ?? undefined,
       playbook: {
         vertical: this.vertical,
         season: this.season,

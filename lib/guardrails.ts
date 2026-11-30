@@ -153,6 +153,37 @@ export function autoFixHtml(html: string): { html: string; fixes: string[] } {
   return { html: output, fixes: [...new Set(fixes)] };
 }
 
+function designTellsCheck(html: string): QualityCheck {
+  const tells: string[] = [];
+  if (
+    /bg-(?:linear|radial|conic)-|bg-gradient-to-/i.test(html) &&
+    /(?:violet|purple|fuchsia|indigo)-\d{2,3}/i.test(html)
+  ) {
+    tells.push("violet or indigo gradient");
+  }
+  if (/\bbackdrop-blur/i.test(html)) tells.push("glass blur");
+  if (
+    /<h[1-3]\b[^>]*>[^<]{0,140}[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u.test(
+      html,
+    )
+  ) {
+    tells.push("emoji in a heading");
+  }
+  return tells.length
+    ? {
+        id: "design",
+        label: "Design originality",
+        status: "warn",
+        detail: `Generated-page tells: ${tells.join(", ")}. Replace them with the business's own palette, type and shapes.`,
+      }
+    : {
+        id: "design",
+        label: "Design originality",
+        status: "pass",
+        detail: "No default AI visual tells detected.",
+      };
+}
+
 export function auditHtml(
   html: string,
   filename: string,
@@ -346,6 +377,7 @@ export function auditHtml(
   );
 
   checks.push(contrastCheck(html));
+  checks.push(designTellsCheck(html));
 
   return { filename, label, checks, fixes: [] };
 }
